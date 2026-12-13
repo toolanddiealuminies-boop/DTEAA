@@ -3,9 +3,28 @@
 
 <head>
   <meta charset="UTF-8" />
-  <link rel="icon" type="image/svg+xml" href="/vite.svg" />
+  <link rel="icon" type="image/jpeg" href="/dteaa_logo.jpeg" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>DTE Alumni Association</title>
+
+  <title>Dindigul Tool Engineering Alumni Association (DTEAA)</title>
+  <meta name="description"
+    content="Official site of the Dindigul Tool Engineering Alumni Association — connecting alumni of the Institute of Tool Engineering, Dindigul. Member registration, alumni directory, events and gallery." />
+  <link rel="canonical" href="https://dteaa.com/" />
+
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="Dindigul Tool Engineering Alumni Association" />
+  <meta property="og:title" content="Dindigul Tool Engineering Alumni Association (DTEAA)" />
+  <meta property="og:description"
+    content="Connecting alumni of the Institute of Tool Engineering, Dindigul. Member registration, alumni directory, events and gallery." />
+  <meta property="og:url" content="https://dteaa.com/" />
+  <meta property="og:image" content="https://dteaa.com/dteaa_logo.jpeg" />
+
+  <meta name="twitter:card" content="summary" />
+  <meta name="twitter:title" content="Dindigul Tool Engineering Alumni Association (DTEAA)" />
+  <meta name="twitter:description"
+    content="Connecting alumni of the Institute of Tool Engineering, Dindigul." />
+  <meta name="twitter:image" content="https://dteaa.com/dteaa_logo.jpeg" />
+
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link
@@ -22,10 +41,48 @@
       }
     }
     </script>
+
+  <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "Organization",
+      "name": "Dindigul Tool Engineering Alumni Association",
+      "alternateName": "DTEAA",
+      "url": "https://dteaa.com/",
+      "logo": "https://dteaa.com/dteaa_logo.jpeg",
+      "description": "Alumni association of the Institute of Tool Engineering, Dindigul, Tamil Nadu, India."
+    }
+    </script>
 </head>
 
 <body>
-  <div id="root"></div>
+  <!--
+    Static fallback content. React (createRoot) clears this container on mount,
+    so users never see it once the bundle loads. It exists so that crawlers and
+    link previews have real text before JavaScript executes.
+  -->
+  <div id="root">
+    <main style="font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; max-width: 42rem; margin: 0 auto; padding: 3rem 1.5rem; color: #1f2937; line-height: 1.6;">
+      <h1 style="font-size: 1.75rem; margin-bottom: 0.5rem;">Dindigul Tool Engineering Alumni Association</h1>
+      <p>
+        The official alumni association of the Institute of Tool Engineering, Dindigul,
+        Tamil Nadu. We connect graduates across India and overseas through a member
+        directory, alumni events and an annual meetup.
+      </p>
+      <p>
+        Alumni can register for membership, maintain a profile and download a digital
+        membership ID card.
+      </p>
+      <nav aria-label="Primary">
+        <ul>
+          <li><a href="/about">About the association</a></li>
+          <li><a href="/gallery">Photo gallery</a></li>
+          <li><a href="/sponsor-us">Sponsor an event</a></li>
+        </ul>
+      </nav>
+      <p><noscript>This site requires JavaScript for member registration and profiles.</noscript></p>
+    </main>
+  </div>
   <script type="module" src="/index.tsx"></script>
 </body>
 

@@ -1,0 +1,14 @@
+# Dindigul Tool Engineering Alumni Association — https://dteaa.com
+# Public pages are open to all crawlers. Authenticated areas are excluded.
+
+User-agent: *
+Allow: /
+
+# Authenticated / member-only areas.
+# These serve no content without a signed-in session, so there is nothing
+# for a crawler to read here.
+Disallow: /dashboard
+Disallow: /admin
+Disallow: /login
+
+Sitemap: https://dteaa.com/sitemap.xml
