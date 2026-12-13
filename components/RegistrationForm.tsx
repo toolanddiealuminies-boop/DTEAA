@@ -424,6 +424,12 @@ const RegistrationForm: React.FC<RegistrationFormProps> = ({ userData, setUserDa
             case 'personal.dob': return value ? '' : requiredMsg;
             case 'personal.bloodGroup': return value ? '' : requiredMsg;
             case 'personal.highestQualification': return value ? '' : requiredMsg;
+            case 'personal.email':
+                if (!value || !value.trim()) return requiredMsg;
+                if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(value.trim())) {
+                    return "Please enter a valid email address.";
+                }
+                return '';
             case 'personal.altEmail':
                 if (value && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) {
                     return "Please enter a valid email address.";
@@ -738,7 +744,7 @@ const RegistrationForm: React.FC<RegistrationFormProps> = ({ userData, setUserDa
                             )}
                             {/* Email: disabled only when value exists */}
                             <div>
-                                <Input label="Email Address" id="email" type="email" value={userData.personal.email} onChange={handleChange('personal', 'email')} disabled={!!userData.personal.email} />
+                                <Input label="Email Address" id="email" type="email" required value={userData.personal.email} onChange={handleChange('personal', 'email')} disabled={!!userData.personal.email} error={errors.personal?.email} />
                                 {userData.personal.email && <p className="mt-1 text-xs text-gray-500">Email taken from your sign-in method and cannot be changed here.</p>}
                             </div>
                             <Input label="Alternate Email" id="altEmail" type="email" optional value={userData.personal.altEmail} onChange={handleChange('personal', 'altEmail')} error={errors.personal?.altEmail} />
