@@ -16,7 +16,7 @@ BEGIN
     AND btrim(mobile) <> ''
     AND (
       CASE
-        WHEN btrim(mobile) ~ '^\\+[1-9][0-9]{7,14}$' THEN btrim(mobile)
+        WHEN btrim(mobile) ~ '^\+[1-9][0-9]{7,14}$' THEN btrim(mobile)
         WHEN regexp_replace(btrim(mobile), '[^0-9]', '', 'g') ~ '^[6-9][0-9]{9}$'
           THEN '+91' || regexp_replace(btrim(mobile), '[^0-9]', '', 'g')
         WHEN regexp_replace(btrim(mobile), '[^0-9]', '', 'g') ~ '^0[6-9][0-9]{9}$'
@@ -39,7 +39,7 @@ BEGIN
     SELECT normalized_mobile
     FROM (
       SELECT CASE
-        WHEN btrim(mobile) ~ '^\\+[1-9][0-9]{7,14}$' THEN btrim(mobile)
+        WHEN btrim(mobile) ~ '^\+[1-9][0-9]{7,14}$' THEN btrim(mobile)
         WHEN regexp_replace(btrim(mobile), '[^0-9]', '', 'g') ~ '^[6-9][0-9]{9}$'
           THEN '+91' || regexp_replace(btrim(mobile), '[^0-9]', '', 'g')
         WHEN regexp_replace(btrim(mobile), '[^0-9]', '', 'g') ~ '^0[6-9][0-9]{9}$'
@@ -92,7 +92,7 @@ $$;
 -- Normalize only formats explicitly recognized above.
 UPDATE public.contact_details
 SET mobile = CASE
-  WHEN btrim(mobile) ~ '^\\+[1-9][0-9]{7,14}$'
+  WHEN btrim(mobile) ~ '^\+[1-9][0-9]{7,14}$'
     THEN btrim(mobile)
   WHEN regexp_replace(btrim(mobile), '[^0-9]', '', 'g') ~ '^[6-9][0-9]{9}$'
     THEN '+91' || regexp_replace(btrim(mobile), '[^0-9]', '', 'g')
@@ -111,7 +111,7 @@ WHERE mobile IS NOT NULL AND btrim(mobile) = '';
 
 ALTER TABLE public.contact_details
   ADD CONSTRAINT contact_details_mobile_e164_check
-  CHECK (mobile IS NULL OR mobile ~ '^\\+[1-9][0-9]{7,14}$');
+  CHECK (mobile IS NULL OR mobile ~ '^\+[1-9][0-9]{7,14}$');
 
 CREATE UNIQUE INDEX contact_details_mobile_e164_unique_idx
   ON public.contact_details (mobile)
