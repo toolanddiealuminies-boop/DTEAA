@@ -426,7 +426,7 @@ const RegistrationForm: React.FC<RegistrationFormProps> = ({ userData, setUserDa
             case 'personal.highestQualification': return value ? '' : requiredMsg;
             case 'personal.email':
                 if (!value || !value.trim()) return requiredMsg;
-                if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(value.trim())) {
+                if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim())) {
                     return "Please enter a valid email address.";
                 }
                 return '';
