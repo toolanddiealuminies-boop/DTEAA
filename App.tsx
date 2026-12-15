@@ -14,6 +14,12 @@ import GalleryPage from './components/GalleryPage';
 import AboutPage from './components/AboutPage';
 import ConfirmationModal from './components/ConfirmationModal';
 import GuestSponsorPage from './components/GuestSponsorPage';
+import EventRegistrationPage from './components/events/EventRegistrationPage';
+import { EVENT_REGISTRATION_PATH } from './lib/alumniMeet';
+
+// Remembers that a visitor chose to register before signing in. Google sign-in
+// returns to the site root, so this has to survive a full page load.
+const PENDING_EVENT_KEY = 'pendingEventRegistration';
 
 const initialUserData: UserData = {
   id: '',
@@ -86,6 +92,7 @@ const App: React.FC = () => {
   const [showAbout, setShowAbout] = useState(false); // About page state
   const [showHomePage, setShowHomePage] = useState(false); // Home page state override
   const [isSponsorPage, setIsSponsorPage] = useState(window.location.pathname === '/sponsor-us'); // New state for Guest Sponsor Page
+  const [showEventRegistration, setShowEventRegistration] = useState(window.location.pathname === EVENT_REGISTRATION_PATH);
 
   // fetch profile by user id and update local state (normalized schema)
 
@@ -599,6 +606,40 @@ const App: React.FC = () => {
     }
   }, [userData, fetchAllUsers]);
 
+  // --- Event registration access ---
+  const openEventRegistration = () => {
+    if (session) {
+      setShowEventRegistration(true);
+    } else {
+      sessionStorage.setItem(PENDING_EVENT_KEY, '1');
+      setShowLogin(true);
+    }
+  };
+
+  const cancelPendingEventRegistration = () => sessionStorage.removeItem(PENDING_EVENT_KEY);
+
+  useEffect(() => {
+    if (loading) return;
+    const canRegister = !!session && isRegistered && userData?.status !== 'rejected';
+
+    if (showEventRegistration && !canRegister) {
+      // Sign-in, membership registration or resubmission comes first.
+      sessionStorage.setItem(PENDING_EVENT_KEY, '1');
+      setShowEventRegistration(false);
+      if (!session) {
+        window.history.replaceState(null, '', '/login');
+        setShowLogin(true);
+      }
+    } else if (canRegister && sessionStorage.getItem(PENDING_EVENT_KEY)) {
+      cancelPendingEventRegistration();
+      setShowLogin(false);
+      // Set the URL now: the delayed history sync below reads it and would
+      // otherwise close this page again.
+      window.history.pushState(null, '', EVENT_REGISTRATION_PATH);
+      setShowEventRegistration(true);
+    }
+  }, [loading, session, isRegistered, userData?.status, showEventRegistration]);
+
   // --- Browser History Sync (Fix for Back/Forward buttons) ---
   useEffect(() => {
     const handlePopState = () => {
@@ -610,6 +651,7 @@ const App: React.FC = () => {
       setShowGallery(false);
       setShowAbout(false);
       setIsSponsorPage(false);
+      setShowEventRegistration(false);
       setShowHomePage(false); // Default to Main Logic
 
       if (path === '/login') {
@@ -624,6 +666,8 @@ const App: React.FC = () => {
         if (session) setShowHomePage(false); // Triggers dashboard view
       } else if (path === '/sponsor-us') {
         setIsSponsorPage(true);
+      } else if (path === EVENT_REGISTRATION_PATH) {
+        setShowEventRegistration(true);
       } else {
         // Home or unknown -> Default view
         if (session) setShowHomePage(true); // Explicit home for logged in
@@ -646,6 +690,7 @@ const App: React.FC = () => {
     let path = '/';
     if (showGallery) path = '/gallery';
     else if (showAbout) path = '/about';
+    else if (showEventRegistration) path = EVENT_REGISTRATION_PATH;
     else if (isAdminView) path = '/admin';
     else if (showLogin && !session) path = '/login';
     else if (isSponsorPage) path = '/sponsor-us';
@@ -656,11 +701,13 @@ const App: React.FC = () => {
     if (window.location.pathname !== path) {
       window.history.pushState(null, '', path);
     }
-  }, [showGallery, showAbout, isAdminView, showLogin, session, showHomePage, isRegistered, isSponsorPage]);
+  }, [showGallery, showAbout, isAdminView, showLogin, session, showHomePage, isRegistered, isSponsorPage, showEventRegistration]);
   // -------------------------------------------------------------
 
   // logout
   const handleLogout = async () => {
+    setShowEventRegistration(false);
+    cancelPendingEventRegistration();
     try {
       await supabase.auth.signOut();
       // supabase will trigger onAuthStateChange and clear user; we also clear local state as fallback
@@ -1211,10 +1258,19 @@ const App: React.FC = () => {
 
   const renderContent = () => {
     if (loading) return <div className="text-center p-12 text-lg font-medium text-light-text-secondary dark:text-dark-text-secondary">Loading session...</div>;
+    if (showEventRegistration && session && isRegistered && userData) {
+      return (
+        <EventRegistrationPage
+          userData={userData}
+          sessionEmail={session.user.email}
+          onBack={() => setShowEventRegistration(false)}
+        />
+      );
+    }
     if (isAdminView) return <AdminDashboard users={allUsers} onVerify={handleVerify} onReject={handleReject} />;
 
     // If not logged in, show LoginPage (which is wrapped by the main layout when showLogin is true)
-    if (!session && showLogin) return <LoginPage onBack={() => setShowLogin(false)} />;
+    if (!session && showLogin) return <LoginPage onBack={() => { cancelPendingEventRegistration(); setShowLogin(false); }} />;
 
     // If user registration was rejected, show them the payment page with rejection comments
     if (isRegistered && userData?.status === 'rejected') {
@@ -1260,6 +1316,7 @@ const App: React.FC = () => {
       onViewGallery={() => setShowGallery(true)}
       onViewAbout={() => setShowAbout(true)}
       userId={userData?.id}
+      onEventRegister={openEventRegistration}
     />;
   };
 
@@ -1305,7 +1362,7 @@ const App: React.FC = () => {
   }
 
   // If user is verified OR PENDING, render Dashboard outside of Layout (it has its own navbar)
-  if (session && isRegistered && (userData?.status === 'verified' || userData?.status === 'pending') && !isAdminView && !showHomePage) {
+  if (session && isRegistered && (userData?.status === 'verified' || userData?.status === 'pending') && !isAdminView && !showHomePage && !showEventRegistration) {
     return (
       <>
         {/* Logout Confirmation Modal */}
@@ -1322,6 +1379,7 @@ const App: React.FC = () => {
           userData={userData!}
           onLogout={handleLogoutClick}
           onHomeClick={() => setShowHomePage(true)}
+          onEventRegister={openEventRegistration}
         />
       </>
     );
@@ -1334,8 +1392,10 @@ const App: React.FC = () => {
       isAdmin={userData?.role === 'admin'}
       onLogout={handleLogoutClick}
       userName={userData?.personal?.firstName}
-      onAdminClick={() => setIsAdminView(true)}
+      onAdminClick={() => { setShowEventRegistration(false); setIsAdminView(true); }}
       onHomeClick={() => {
+        cancelPendingEventRegistration();
+        setShowEventRegistration(false);
         setShowLogin(false);
         setIsAdminView(false);
         setShowHomePage(true);
@@ -1344,9 +1404,9 @@ const App: React.FC = () => {
       }}
       isLoginPage={!session && showLogin}
       isRegistrationPage={isRegistration}
-      onViewGallery={() => setShowGallery(true)}
-      onViewAbout={() => setShowAbout(true)}
-      onDashboardClick={() => setShowHomePage(false)}
+      onViewGallery={() => { setShowEventRegistration(false); setShowGallery(true); }}
+      onViewAbout={() => { setShowEventRegistration(false); setShowAbout(true); }}
+      onDashboardClick={() => { setShowEventRegistration(false); setShowHomePage(false); }}
     >
       {/* Logout Confirmation Modal */}
       <ConfirmationModal

@@ -17,12 +17,15 @@ import SponsorPromoPopup from '../SponsorPromoPopup';
 import VoucherCard from './VoucherCard';
 import InvoiceModal from './InvoiceModal';
 import { Heart } from 'lucide-react';
+import EventAnnouncement from '../events/EventAnnouncement';
+import { useAlumniMeet } from '../../lib/alumniMeet';
 
 interface DashboardProps {
   userData: UserData;
   onLogout: () => void;
   onUserDataUpdate?: (updatedData: UserData) => void;
   onHomeClick?: () => void;
+  onEventRegister: () => void;
 }
 
 // Mock events data - Replace with actual API call
@@ -36,7 +39,8 @@ const mockEvents: Event[] = [
   },
 ];
 
-const Dashboard: React.FC<DashboardProps> = ({ userData, onLogout, onUserDataUpdate, onHomeClick }) => {
+const Dashboard: React.FC<DashboardProps> = ({ userData, onLogout, onUserDataUpdate, onHomeClick, onEventRegister }) => {
+  const { event: alumniMeet, registration: alumniMeetRegistration } = useAlumniMeet(userData.id);
   // Initialize tab from URL query param or default to 'dashboard'
   const getInitialTab = () => {
     const params = new URLSearchParams(window.location.search);
@@ -377,6 +381,14 @@ const Dashboard: React.FC<DashboardProps> = ({ userData, onLogout, onUserDataUpd
     },
   };
 
+  const alumniMeetAnnouncement = alumniMeet && (
+    <EventAnnouncement
+      event={alumniMeet}
+      registration={alumniMeetRegistration}
+      onRegister={onEventRegister}
+    />
+  );
+
   const renderContent = () => {
     // Show edit profile form if editing
     if (isEditingProfile) {
@@ -399,6 +411,8 @@ const Dashboard: React.FC<DashboardProps> = ({ userData, onLogout, onUserDataUpd
             animate="visible"
             className="space-y-6"
           >
+            {alumniMeetAnnouncement}
+
             {/* Top Row - 3 Column Grid */}
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
               <motion.div variants={itemVariants}>
@@ -588,6 +602,7 @@ const Dashboard: React.FC<DashboardProps> = ({ userData, onLogout, onUserDataUpd
                 <span className="w-2 h-2 bg-green-500 rounded-full animate-pulse"></span>
                 Upcoming Events
               </h2>
+              {alumniMeetAnnouncement && <div className="mb-6">{alumniMeetAnnouncement}</div>}
               <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
                 {events.filter(e => new Date(e.date) >= new Date()).map((event) => (
                   <motion.div
@@ -639,7 +654,7 @@ const Dashboard: React.FC<DashboardProps> = ({ userData, onLogout, onUserDataUpd
                     </div>
                   </motion.div>
                 ))}
-                {events.filter(e => new Date(e.date) >= new Date()).length === 0 && (
+                {!alumniMeet && events.filter(e => new Date(e.date) >= new Date()).length === 0 && (
                   <div className="col-span-full bg-light-card rounded-xl shadow-sm border border-light-border p-8 text-center">
                     <p className="text-light-text-secondary">No upcoming events at this time.</p>
                   </div>

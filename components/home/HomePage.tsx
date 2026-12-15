@@ -7,6 +7,8 @@ import Gallery from './Gallery';
 import SponsorPromoPopup from '../SponsorPromoPopup';
 import SponsorModal from '../dashboard/SponsorModal';
 import { supabase } from '../../lib/supabaseClient';
+import EventAnnouncement from '../events/EventAnnouncement';
+import { useAlumniMeet } from '../../lib/alumniMeet';
 
 import ConfirmationModal from '../ConfirmationModal';
 
@@ -15,9 +17,11 @@ interface HomePageProps {
     onViewGallery?: () => void;
     onViewAbout?: () => void;
     userId?: string;
+    onEventRegister: () => void;
 }
 
-const HomePage: React.FC<HomePageProps> = ({ onLoginClick, onViewGallery, onViewAbout, userId }) => {
+const HomePage: React.FC<HomePageProps> = ({ onLoginClick, onViewGallery, onViewAbout, userId, onEventRegister }) => {
+    const { event, registration } = useAlumniMeet(userId);
     const [showPromoPopup, setShowPromoPopup] = useState(false);
     const [isSponsorModalOpen, setIsSponsorModalOpen] = useState(false);
     const [isRegistered, setIsRegistered] = useState(false);
@@ -72,6 +76,14 @@ const HomePage: React.FC<HomePageProps> = ({ onLoginClick, onViewGallery, onView
     return (
         <div className="font-sans text-gray-900 bg-transparent">
             {/* Navbar handled by Global Layout */}
+            {event && (
+                <EventAnnouncement
+                    event={event}
+                    registration={registration}
+                    onRegister={onEventRegister}
+                    className="mb-8"
+                />
+            )}
             <Hero onJoinClick={handleHeroAction} onLearnMoreClick={onViewAbout} />
             <About />
             <OrganizationChart />

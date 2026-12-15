@@ -3,8 +3,9 @@ import React, { useEffect, useMemo, useState } from 'react';
 import type { UserData } from '../types';
 import { supabase } from '../lib/supabaseClient';
 import * as XLSX from 'xlsx';
-import { Download, Users, Ticket, UserCheck, Utensils, Heart, FileText, Eye } from 'lucide-react';
+import { Download, Users, Ticket, UserCheck, Utensils, Heart, FileText, Eye, CalendarCheck } from 'lucide-react';
 import InvoiceModal from './dashboard/InvoiceModal';
+import AlumniMeetAdmin from './events/AlumniMeetAdmin';
 
 interface Props {
   users: UserData[];
@@ -24,7 +25,7 @@ const AdminDashboard: React.FC<Props> = ({ users = [], onVerify, onReject }) => 
   const [rejectionComments, setRejectionComments] = useState('');
 
   // Event Dashboard State
-  const [activeView, setActiveView] = useState<'verifications' | 'events' | 'sponsorships' | 'invoices'>('verifications');
+  const [activeView, setActiveView] = useState<'verifications' | 'events' | 'sponsorships' | 'invoices' | 'alumni-meet-2027'>('verifications');
   const [eventRegistrations, setEventRegistrations] = useState<any[]>([]);
   const [sponsorships, setSponsorships] = useState<any[]>([]);
   const [loadingEvents, setLoadingEvents] = useState(false);
@@ -725,7 +726,7 @@ const AdminDashboard: React.FC<Props> = ({ users = [], onVerify, onReject }) => 
       <div className="bg-gray-50 dark:bg-gray-900/50 border-b border-gray-200 dark:border-gray-700 p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
         <h2 className="text-2xl font-bold text-light-text-primary dark:text-dark-text-primary">Admin Dashboard</h2>
 
-        <div className="flex bg-gray-200 dark:bg-gray-700 p-1 rounded-lg">
+        <div className="flex flex-wrap bg-gray-200 dark:bg-gray-700 p-1 rounded-lg">
           <button
             onClick={() => setActiveView('verifications')}
             className={`px-4 py-2 text-sm font-medium rounded-lg transition-colors flex items-center gap-2
@@ -757,6 +758,14 @@ const AdminDashboard: React.FC<Props> = ({ users = [], onVerify, onReject }) => 
           >
             <FileText className="w-4 h-4" />
             Invoices
+          </button>
+          <button
+            onClick={() => setActiveView('alumni-meet-2027')}
+            className={`px-4 py-2 text-sm font-medium rounded-lg transition-colors flex items-center gap-2
+            ${activeView === 'alumni-meet-2027' ? 'bg-primary text-white shadow-md' : 'bg-white dark:bg-dark-card text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 border border-gray-200 dark:border-gray-700'}`}
+          >
+            <CalendarCheck className="w-4 h-4" />
+            Alumni Meet 2027
           </button>
         </div>
       </div>
@@ -912,6 +921,8 @@ const AdminDashboard: React.FC<Props> = ({ users = [], onVerify, onReject }) => 
           renderSponsorshipsTable()
         ) : activeView === 'invoices' ? (
           renderInvoicesTable()
+        ) : activeView === 'alumni-meet-2027' ? (
+          <AlumniMeetAdmin users={users} />
         ) : (
           <>
             {/* Search & Filters */}
