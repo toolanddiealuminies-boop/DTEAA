@@ -3,8 +3,9 @@ import React, { useEffect, useMemo, useState } from 'react';
 import type { UserData } from '../types';
 import { supabase } from '../lib/supabaseClient';
 import * as XLSX from 'xlsx';
-import { Download, Users, Ticket, UserCheck, Utensils, Heart, FileText, Eye, CalendarCheck } from 'lucide-react';
+import { Download, Users, Ticket, UserCheck, Utensils, Heart, FileText, Eye, Settings, CalendarCheck } from 'lucide-react';
 import InvoiceModal from './dashboard/InvoiceModal';
+import AdminEventManager from './dashboard/AdminEventManager';
 import AlumniMeetAdmin from './events/AlumniMeetAdmin';
 
 interface Props {
@@ -25,7 +26,7 @@ const AdminDashboard: React.FC<Props> = ({ users = [], onVerify, onReject }) => 
   const [rejectionComments, setRejectionComments] = useState('');
 
   // Event Dashboard State
-  const [activeView, setActiveView] = useState<'verifications' | 'events' | 'sponsorships' | 'invoices' | 'alumni-meet-2027'>('verifications');
+  const [activeView, setActiveView] = useState<'verifications' | 'events' | 'sponsorships' | 'invoices' | 'manage-events' | 'alumni-meet-2027'>('verifications');
   const [eventRegistrations, setEventRegistrations] = useState<any[]>([]);
   const [sponsorships, setSponsorships] = useState<any[]>([]);
   const [loadingEvents, setLoadingEvents] = useState(false);
@@ -477,7 +478,7 @@ const AdminDashboard: React.FC<Props> = ({ users = [], onVerify, onReject }) => 
   // Search & filter state
   const [query, setQuery] = useState<string>('');
   const [debouncedQuery, setDebouncedQuery] = useState<string>('');
-  const [statusFilter, setStatusFilter] = useState<'all' | 'pending' | 'verified'>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'pending' | 'verified' | 'rejected'>('all');
 
   // debounce delay in ms
   const DEBOUNCE_MS = 300;
@@ -492,7 +493,7 @@ const AdminDashboard: React.FC<Props> = ({ users = [], onVerify, onReject }) => 
   const normalize = (s?: string | null) => (s || '').toString().toLowerCase().trim();
 
   // Filter the user lists based on debouncedQuery and status filter
-  const { filteredPending, filteredVerified, totalMatched } = useMemo(() => {
+  const { filteredPending, filteredVerified, filteredRejected, totalMatched } = useMemo(() => {
     const q = normalize(debouncedQuery);
 
     // helper to check if a user matches the query
@@ -510,14 +511,16 @@ const AdminDashboard: React.FC<Props> = ({ users = [], onVerify, onReject }) => 
     // helper to check status filter
     const matchesStatus = (u: UserData) => {
       if (statusFilter === 'all') return true;
-      if (statusFilter === 'pending') return u.status !== 'verified';
+      if (statusFilter === 'pending') return u.status === 'pending';
+      if (statusFilter === 'rejected') return u.status === 'rejected';
       return u.status === 'verified';
     };
 
-    const pending = users.filter(u => u.status !== 'verified' && matchesQuery(u) && matchesStatus(u));
+    const pending = users.filter(u => u.status === 'pending' && matchesQuery(u) && matchesStatus(u));
     const verified = users.filter(u => u.status === 'verified' && matchesQuery(u) && matchesStatus(u));
+    const rejected = users.filter(u => u.status === 'rejected' && matchesQuery(u) && matchesStatus(u));
 
-    return { filteredPending: pending, filteredVerified: verified, totalMatched: pending.length + verified.length };
+    return { filteredPending: pending, filteredVerified: verified, filteredRejected: rejected, totalMatched: pending.length + verified.length + rejected.length };
   }, [users, debouncedQuery, statusFilter]);
 
   const handleVerify = async (id: string) => {
@@ -662,6 +665,27 @@ const AdminDashboard: React.FC<Props> = ({ users = [], onVerify, onReject }) => 
     XLSX.writeFile(wb, "Event_Sponsorships.xlsx");
   };
 
+  const exportVerificationsToExcel = () => {
+    const dataToExport = users.map(user => ({
+      'Alumni ID': user.alumniId,
+      'First Name': user.personal.firstName,
+      'Last Name': user.personal.lastName,
+      'Email': user.personal.email,
+      'Status': user.status,
+      'Payment Receipt': !user.paymentReceipt || user.paymentReceipt === 'ALUMNI_MEET_REGISTRATION' ? 'Not uploaded' : 'Uploaded',
+      'Rejection Comments': user.rejectionComments || '',
+      'Phone': user.contact.mobile,
+      'Blood Group': user.personal.bloodGroup,
+      'Pass Out Year': user.personal.passOutYear,
+      'Highest Qualification': user.personal.highestQualification
+    }));
+
+    const ws = XLSX.utils.json_to_sheet(dataToExport);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, "Member_Verifications");
+    XLSX.writeFile(wb, "Member_Verifications.xlsx");
+  };
+
   const eventStats = useMemo(() => {
     const totalReg = eventRegistrations.filter(r => r.attending).length;
     const totalPax = eventRegistrations.reduce((acc, curr) => acc + (curr.attending ? (curr.total_participants || 1) : 0), 0);
@@ -758,6 +782,14 @@ const AdminDashboard: React.FC<Props> = ({ users = [], onVerify, onReject }) => 
           >
             <FileText className="w-4 h-4" />
             Invoices
+          </button>
+          <button
+            onClick={() => setActiveView('manage-events')}
+            className={`px-4 py-2 text-sm font-medium rounded-lg transition-colors flex items-center gap-2
+            ${activeView === 'manage-events' ? 'bg-primary text-white shadow-md' : 'bg-white dark:bg-dark-card text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 border border-gray-200 dark:border-gray-700'}`}
+          >
+            <Settings className="w-4 h-4" />
+            Manage Events
           </button>
           <button
             onClick={() => setActiveView('alumni-meet-2027')}
@@ -921,6 +953,8 @@ const AdminDashboard: React.FC<Props> = ({ users = [], onVerify, onReject }) => 
           renderSponsorshipsTable()
         ) : activeView === 'invoices' ? (
           renderInvoicesTable()
+        ) : activeView === 'manage-events' ? (
+          <AdminEventManager />
         ) : activeView === 'alumni-meet-2027' ? (
           <AlumniMeetAdmin users={users} />
         ) : (
@@ -949,10 +983,18 @@ const AdminDashboard: React.FC<Props> = ({ users = [], onVerify, onReject }) => 
                   <option value="all">All</option>
                   <option value="pending">Pending</option>
                   <option value="verified">Verified</option>
+                  <option value="rejected">Rejected</option>
                 </select>
               </div>
 
               <div className="flex items-end space-x-2">
+                <button
+                  onClick={exportVerificationsToExcel}
+                  className="px-4 py-2 bg-green-600 text-white rounded text-sm hover:bg-green-700 transition flex items-center gap-2"
+                >
+                  <Download size={16} />
+                  Export to Excel
+                </button>
                 <button
                   onClick={() => { setQuery(''); setStatusFilter('all'); }}
                   className="px-3 py-2 border border-light-border dark:border-dark-border rounded text-sm text-light-text-primary dark:text-dark-text-primary bg-light-bg dark:bg-dark-bg hover:bg-gray-50 dark:hover:bg-gray-700 transition"
@@ -969,7 +1011,8 @@ const AdminDashboard: React.FC<Props> = ({ users = [], onVerify, onReject }) => 
               </div>
               <div className="text-sm text-light-text-secondary dark:text-dark-text-secondary">
                 <span className="mr-3">Pending: <span className="font-medium text-light-text-primary dark:text-dark-text-primary">{filteredPending.length}</span></span>
-                <span>Verified: <span className="font-medium text-light-text-primary dark:text-dark-text-primary">{filteredVerified.length}</span></span>
+                <span className="mr-3">Verified: <span className="font-medium text-light-text-primary dark:text-dark-text-primary">{filteredVerified.length}</span></span>
+                <span>Rejected: <span className="font-medium text-light-text-primary dark:text-dark-text-primary">{filteredRejected.length}</span></span>
               </div>
             </div>
 
@@ -1016,9 +1059,9 @@ const AdminDashboard: React.FC<Props> = ({ users = [], onVerify, onReject }) => 
                           </div>
                         </div>
 
-                        {user.payment_receipt ? (
+                        {user.paymentReceipt ? (
                           <img
-                            src={user.payment_receipt}
+                            src={user.paymentReceipt}
                             alt="receipt"
                             className="w-16 h-12 object-cover rounded border border-gray-200 dark:border-gray-700"
                             onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = 'none'; }}
@@ -1031,8 +1074,8 @@ const AdminDashboard: React.FC<Props> = ({ users = [], onVerify, onReject }) => 
                       <div className="flex items-center space-x-2 ml-4">
                         <div className="text-sm mr-2 text-right hidden sm:block">
                           <div className="text-xs text-gray-500 dark:text-gray-400">Payment Receipt:</div>
-                          <div className={`text-sm ${user.payment_receipt ? 'text-green-700 dark:text-green-400' : 'text-red-500 dark:text-red-400'}`}>
-                            {user.payment_receipt ? 'Uploaded' : 'Missing'}
+                          <div className={`text-sm ${!user.paymentReceipt || user.paymentReceipt === 'ALUMNI_MEET_REGISTRATION' ? 'text-red-500 dark:text-red-400' : 'text-green-700 dark:text-green-400'}`}>
+                            {!user.paymentReceipt || user.paymentReceipt === 'ALUMNI_MEET_REGISTRATION' ? 'Not uploaded' : 'Uploaded'}
                           </div>
                         </div>
                         <button
@@ -1054,6 +1097,51 @@ const AdminDashboard: React.FC<Props> = ({ users = [], onVerify, onReject }) => 
                 </div>
               )}
             </section>
+
+            {/* Rejected Members */}
+            {filteredRejected.length > 0 && (
+              <section className="mb-8">
+                <h3 className="text-lg text-red-700 dark:text-red-500 font-semibold mb-3">
+                  Rejected Members ({filteredRejected.length})
+                </h3>
+                <div className="space-y-3">
+                  {filteredRejected.map(user => (
+                    <div
+                      key={user.id}
+                      className="flex items-center justify-between p-3 border border-red-100 dark:border-red-900/30 rounded-lg bg-red-50/50 dark:bg-red-900/10 hover:bg-red-100/50 dark:hover:bg-red-900/20 transition cursor-pointer"
+                      onClick={() => setSelected(user)}
+                    >
+                      <div className="flex items-center space-x-3">
+                        <div className="flex-shrink-0">
+                          {user.personal.profilePhoto ? (
+                            <img
+                              src={user.personal.profilePhoto}
+                              alt={`${user.personal.firstName} ${user.personal.lastName}`}
+                              className="w-12 h-12 rounded-full object-cover border-2 border-red-400"
+                              onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = 'none'; }}
+                            />
+                          ) : (
+                            <div className="w-12 h-12 rounded-full bg-gradient-to-br from-red-400 to-red-600 flex items-center justify-center text-white font-bold text-lg">
+                              {(user.personal.firstName?.charAt(0) || '') + (user.personal.lastName?.charAt(0) || '')}
+                            </div>
+                          )}
+                        </div>
+                        <div>
+                          <div className="font-semibold text-light-text-primary dark:text-dark-text-primary">
+                            {user.personal.firstName} {user.personal.lastName}
+                          </div>
+                          <div className="text-sm text-light-text-secondary dark:text-dark-text-secondary">{user.personal.email}</div>
+                          {(user as any).rejectionComments && (
+                            <div className="text-xs text-red-600 dark:text-red-400 mt-1">Reason: {(user as any).rejectionComments}</div>
+                          )}
+                        </div>
+                      </div>
+                      <div className="text-sm text-red-600 dark:text-red-400 font-medium whitespace-nowrap">Rejected</div>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
 
             {/* Verified Members */}
             <section>
@@ -1232,15 +1320,15 @@ const AdminDashboard: React.FC<Props> = ({ users = [], onVerify, onReject }) => 
                   {/* Payment Receipt */}
                   <div className="mb-4">
                     <h4 className="font-semibold mb-2 text-light-text-primary dark:text-dark-text-primary">Payment Receipt</h4>
-                    {selected.payment_receipt ? (
+                    {selected.paymentReceipt ? (
                       <div>
                         <img
-                          src={selected.payment_receipt}
+                          src={selected.paymentReceipt}
                           alt="Payment Receipt"
                           className="max-h-[400px] w-full object-contain border border-gray-200 dark:border-gray-700 rounded bg-black/5"
                         />
                         <a
-                          href={selected.payment_receipt}
+                          href={selected.paymentReceipt}
                           target="_blank"
                           rel="noreferrer"
                           className="text-blue-600 dark:text-blue-400 text-sm mt-2 inline-block hover:underline"
