@@ -1,6 +1,7 @@
 import React from 'react';
 import { createPortal } from 'react-dom';
 import { X, Printer } from 'lucide-react';
+import { getContributionEventTitle, isDonation } from '../../lib/donations';
 
 interface InvoiceModalProps {
     isOpen: boolean;
@@ -145,10 +146,10 @@ const InvoiceModal: React.FC<InvoiceModalProps> = ({ isOpen, onClose, invoice, u
                                 <tbody className="divide-y divide-gray-200">
                                     <tr>
                                         <td className="py-4 px-4 font-medium text-gray-800">
-                                            Alumni Meet 2026 - {invoice.type === 'registration' ? 'Event Registration' : 'Sponsorship Contribution'}
+                                            {getContributionEventTitle(invoice.event_id)} - {invoice.type === 'registration' ? 'Event Registration' : isDonation(invoice.event_id) ? 'Donation' : 'Sponsorship Contribution'}
                                         </td>
                                         <td className="py-4 px-4 text-center text-sm text-gray-500 capitalize">
-                                            {invoice.type}
+                                            {isDonation(invoice.event_id) ? 'Donation' : invoice.type}
                                         </td>
                                         <td className="py-4 px-4 text-right font-bold text-gray-800">
                                             ₹{invoice.amount.toLocaleString()}

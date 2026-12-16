@@ -111,7 +111,7 @@ export const formatDateTime = (timestamp: string): string =>
 // --- Data access -----------------------------------------------------------
 
 /** Turns a Supabase error into a message that is safe to show to a member. */
-const toUserError = (error: { code?: string; message?: string }, fallback: string): Error => {
+export const toUserError = (error: { code?: string; message?: string }, fallback: string): Error => {
   console.error(fallback, error);
   // P0001 is raised by the database rules and is already written for members.
   if (error.code === 'P0001' && error.message) return new Error(error.message);

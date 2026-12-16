@@ -7,6 +7,7 @@ import { Download, Users, Ticket, UserCheck, Utensils, Heart, FileText, Eye, Set
 import InvoiceModal from './dashboard/InvoiceModal';
 import AdminEventManager from './dashboard/AdminEventManager';
 import AlumniMeetAdmin from './events/AlumniMeetAdmin';
+import { getContributionEventTitle, isDonation, openReceipt } from '../lib/donations';
 
 interface Props {
   users: UserData[];
@@ -67,7 +68,8 @@ const AdminDashboard: React.FC<Props> = ({ users = [], onVerify, onReject }) => 
           payerType: 'Alumni',
           alumniId: user?.alumniId || 'N/A',
           amount: voucher.amount,
-          description: voucher.type === 'registration' ? 'Alumni Meet Registration' : 'Event Sponsorship',
+          eventId: voucher.event_id,
+          description: voucher.type === 'registration' ? 'Alumni Meet Registration' : isDonation(voucher.event_id) ? 'Alumni Meet 2027 Donation' : 'Event Sponsorship',
           category: voucher.type,
           status: 'Paid',
           source: 'System'
@@ -83,7 +85,8 @@ const AdminDashboard: React.FC<Props> = ({ users = [], onVerify, onReject }) => 
         payerType: 'Guest',
         alumniId: 'N/A',
         amount: guest.amount,
-        description: 'Guest Sponsorship',
+        eventId: guest.event_id,
+        description: isDonation(guest.event_id) ? 'Alumni Meet 2027 Donation' : 'Guest Sponsorship',
         category: 'sponsorship',
         status: 'Paid',
         source: 'Guest'
@@ -185,9 +188,10 @@ const AdminDashboard: React.FC<Props> = ({ users = [], onVerify, onReject }) => 
         type: 'Guest',
         firstName: guest.full_name, // Guest table has full_name
         lastName: '(Guest)',
+        mobile: guest.phone,
         alumniId: 'N/A',
         user_id: null, // Guests have no user_id
-        event_id: 'alumni-meet-2026' // Default logic
+        event_id: guest.event_id || 'alumni-meet-2026'
       }));
 
       // 5. Merge & Sort
@@ -212,12 +216,19 @@ const AdminDashboard: React.FC<Props> = ({ users = [], onVerify, onReject }) => 
       const table = sponsor.type === 'Guest' ? 'guest_sponsorships' : 'event_sponsorships';
 
       // 1. Update Status
-      const { error } = await supabase
+      // Only a pending row can change, so a repeated click cannot issue a second invoice.
+      const { data: updated, error } = await supabase
         .from(table)
         .update({ status: action })
-        .eq('id', id);
+        .eq('id', id)
+        .eq('status', 'pending')
+        .select('id');
 
       if (error) throw error;
+      if (!updated?.length) {
+        fetchSponsorships();
+        return;
+      }
 
       // 2. If Approved, Generate E-Voucher (Only for Alumni currently as Guests don't have user_id for vouchers table)
       // Future: Could adapt vouchers table for guests, but for now we skip or simple log.
@@ -266,7 +277,7 @@ const AdminDashboard: React.FC<Props> = ({ users = [], onVerify, onReject }) => 
       const { data: spons } = await supabase.from('event_sponsorships').select('*').eq('status', 'approved');
 
       // 2. Get existing vouchers
-      const { data: vouchers } = await supabase.from('e_vouchers').select('user_id, type');
+      const { data: vouchers } = await supabase.from('e_vouchers').select('user_id, type, event_id');
       const updatedVouchers = vouchers || [];
 
       // 3. Check & Generate
@@ -284,7 +295,7 @@ const AdminDashboard: React.FC<Props> = ({ users = [], onVerify, onReject }) => 
       // For Sponsorships
       if (spons) {
         for (const s of spons) {
-          const exists = updatedVouchers.some(v => v.user_id === s.user_id && v.type === 'sponsorship');
+          const exists = updatedVouchers.some(v => v.user_id === s.user_id && v.type === 'sponsorship' && v.event_id === s.event_id);
           if (!exists) {
             await generateVoucher(s.user_id, s.event_id || 'alumni-meet-2026', 'sponsorship', s.amount);
             count++;
@@ -312,7 +323,7 @@ const AdminDashboard: React.FC<Props> = ({ users = [], onVerify, onReject }) => 
   const renderSponsorshipsTable = () => (
     <div className="bg-white dark:bg-dark-card rounded-lg shadow overflow-hidden">
       <div className="px-6 py-4 border-b border-gray-100 dark:border-gray-800 flex justify-between items-center bg-gray-50 dark:bg-gray-900/50">
-        <h3 className="text-lg font-semibold text-gray-900 dark:text-white">Event Sponsorships</h3>
+        <h3 className="text-lg font-semibold text-gray-900 dark:text-white">Donations and Sponsorships</h3>
         <div className="flex items-center gap-3">
           <button onClick={exportSponsorshipsToExcel} className="flex items-center gap-2 px-3 py-1.5 bg-green-600 text-white text-sm font-medium rounded hover:bg-green-700 transition">
             <Download size={14} />
@@ -327,7 +338,8 @@ const AdminDashboard: React.FC<Props> = ({ users = [], onVerify, onReject }) => 
             <tr>
               <th className="px-6 py-3 text-left text-xs font-bold text-gray-500 uppercase tracking-wider">Date</th>
               <th className="px-6 py-3 text-left text-xs font-bold text-gray-500 uppercase tracking-wider">Type</th>
-              <th className="px-6 py-3 text-left text-xs font-bold text-gray-500 uppercase tracking-wider">Sponsor Details</th>
+              <th className="px-6 py-3 text-left text-xs font-bold text-gray-500 uppercase tracking-wider">Donor Details</th>
+              <th className="px-6 py-3 text-left text-xs font-bold text-gray-500 uppercase tracking-wider">Event</th>
               <th className="px-6 py-3 text-left text-xs font-bold text-gray-500 uppercase tracking-wider">Amount</th>
               <th className="px-6 py-3 text-left text-xs font-bold text-gray-500 uppercase tracking-wider">Receipt</th>
               <th className="px-6 py-3 text-left text-xs font-bold text-gray-500 uppercase tracking-wider">Status</th>
@@ -358,13 +370,18 @@ const AdminDashboard: React.FC<Props> = ({ users = [], onVerify, onReject }) => 
                   <div className="text-xs text-gray-500">{sponsor.mobile}</div>
                   <div className="text-xs text-gray-400">{sponsor.email}</div>
                 </td>
+                <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-700 dark:text-gray-300">
+                  {getContributionEventTitle(sponsor.event_id)}
+                </td>
                 <td className="px-6 py-4 whitespace-nowrap text-sm font-bold text-green-600">
                   ₹{sponsor.amount?.toLocaleString()}
                 </td>
                 <td className="px-6 py-4 whitespace-nowrap text-sm text-blue-600 hover:underline">
-                  {sponsor.payment_receipt ? (
+                  {!sponsor.payment_receipt ? 'No Receipt' : /^https?:/i.test(sponsor.payment_receipt) ? (
                     <a href={sponsor.payment_receipt} target="_blank" rel="noopener noreferrer">View Receipt</a>
-                  ) : 'No Receipt'}
+                  ) : (
+                    <button type="button" onClick={() => openReceipt(sponsor.payment_receipt)} className="hover:underline">View Receipt</button>
+                  )}
                 </td>
                 <td className="px-6 py-4 whitespace-nowrap">
                   <span className={`px-2 inline-flex text-xs leading-5 font-semibold rounded-full
@@ -386,7 +403,7 @@ const AdminDashboard: React.FC<Props> = ({ users = [], onVerify, onReject }) => 
             ))}
             {sponsorships.length === 0 && (
               <tr>
-                <td colSpan={6} className="px-6 py-10 text-center text-gray-500">No sponsorships found.</td>
+                <td colSpan={8} className="px-6 py-10 text-center text-gray-500">No donations or sponsorships found.</td>
               </tr>
             )}
           </tbody>
@@ -773,7 +790,7 @@ const AdminDashboard: React.FC<Props> = ({ users = [], onVerify, onReject }) => 
             ${activeView === 'sponsorships' ? 'bg-primary text-white shadow-md' : 'bg-white dark:bg-dark-card text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 border border-gray-200 dark:border-gray-700'}`}
           >
             <Heart className="w-4 h-4" />
-            Sponsorships
+            Donations &amp; Sponsorships
           </button>
           <button
             onClick={() => setActiveView('invoices')}
@@ -811,7 +828,8 @@ const AdminDashboard: React.FC<Props> = ({ users = [], onVerify, onReject }) => 
             code: viewInvoice.invoiceNo,
             created_at: viewInvoice.date,
             amount: viewInvoice.amount,
-            type: viewInvoice.category
+            type: viewInvoice.category,
+            event_id: viewInvoice.eventId
           } : null}
         />
 

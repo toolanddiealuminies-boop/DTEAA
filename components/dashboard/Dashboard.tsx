@@ -21,7 +21,8 @@ import { Heart } from 'lucide-react';
 import PaymentInfoCard from './PaymentInfoCard';
 import EventAnnouncement from '../events/EventAnnouncement';
 import DonationPopup from '../events/DonationPopup';
-import { useAlumniMeet } from '../../lib/alumniMeet';
+import { isEventOver, useAlumniMeet } from '../../lib/alumniMeet';
+import { getContributionEventTitle } from '../../lib/donations';
 
 interface DashboardProps {
   userData: UserData;
@@ -408,6 +409,7 @@ const Dashboard: React.FC<DashboardProps> = ({ userData, onLogout, onUserDataUpd
     },
   };
 
+  const canDonate = !!alumniMeet && !isEventOver(alumniMeet);
   const alumniMeetAnnouncement = alumniMeet && (
     <EventAnnouncement
       event={alumniMeet}
@@ -527,11 +529,11 @@ const Dashboard: React.FC<DashboardProps> = ({ userData, onLogout, onUserDataUpd
                       <p className="text-sm text-gray-500 mt-1">Thank you for supporting our alumni community.</p>
                     </div>
                     <button
-                      onClick={() => handleSponsorClick('alumni-meet-2026')}
+                      onClick={() => canDonate ? setIsDonationOpen(true) : handleSponsorClick('alumni-meet-2026')}
                       className="w-full md:w-auto px-4 py-2 bg-red-50 text-red-600 rounded-lg hover:bg-red-100 transition-colors font-medium text-sm flex items-center justify-center gap-2"
                     >
                       <Heart className="w-4 h-4" />
-                      Sponsor More
+                      {canDonate ? 'Donate' : 'Sponsor More'}
                     </button>
                   </div>
 
@@ -558,7 +560,7 @@ const Dashboard: React.FC<DashboardProps> = ({ userData, onLogout, onUserDataUpd
                         {sponsorships.map((sponsor) => (
                           <tr key={sponsor.id} className="hover:bg-gray-50 transition-colors">
                             <td className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">
-                              {events.find(e => e.id === sponsor.event_id)?.title || 'Alumni Event'}
+                              {getContributionEventTitle(sponsor.event_id)}
                             </td>
                             <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
                               {new Date(sponsor.created_at).toLocaleDateString()}
@@ -586,7 +588,7 @@ const Dashboard: React.FC<DashboardProps> = ({ userData, onLogout, onUserDataUpd
                       <div key={sponsor.id} className="border border-gray-100 rounded-lg p-4 bg-gray-50">
                         <div className="flex justify-between items-start mb-2">
                           <h4 className="font-semibold text-gray-900 text-sm">
-                            {events.find(e => e.id === sponsor.event_id)?.title || 'Alumni Event'}
+                            {getContributionEventTitle(sponsor.event_id)}
                           </h4>
                           <span className={`px-2 py-0.5 rounded-full text-xs font-medium uppercase tracking-wide 
                               ${sponsor.status === 'approved' ? 'bg-green-100 text-green-800' :
@@ -819,7 +821,7 @@ const Dashboard: React.FC<DashboardProps> = ({ userData, onLogout, onUserDataUpd
       />
 
       {alumniMeet && (
-        <DonationPopup event={alumniMeet} page="dashboard" open={isDonationOpen} onOpenChange={setIsDonationOpen} />
+        <DonationPopup event={alumniMeet} page="dashboard" open={isDonationOpen} onOpenChange={setIsDonationOpen} onSubmitted={fetchRegistrations} />
       )}
 
       {/* Sponsor Promo Popup */}

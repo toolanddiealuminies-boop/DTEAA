@@ -1,5 +1,6 @@
 import React from 'react';
 import { Ticket, DollarSign, Calendar, ShieldCheck, Download } from 'lucide-react';
+import { getContributionEventTitle, isDonation } from '../../lib/donations';
 
 interface VoucherProps {
     voucher: {
@@ -14,6 +15,7 @@ interface VoucherProps {
 
 const VoucherCard: React.FC<VoucherProps> = ({ voucher }) => {
     const isSponsorship = voucher.type === 'sponsorship';
+    const donation = isDonation(voucher.event_id);
 
     return (
         <div className="relative overflow-hidden rounded-2xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 shadow-sm hover:shadow-md transition-all group">
@@ -26,12 +28,12 @@ const VoucherCard: React.FC<VoucherProps> = ({ voucher }) => {
                     <div>
                         <div className={`text-xs font-bold uppercase tracking-wider mb-1 flex items-center gap-1 ${isSponsorship ? 'text-purple-600 dark:text-purple-400' : 'text-green-600 dark:text-green-400'}`}>
                             {isSponsorship ? <ShieldCheck size={12} /> : <Ticket size={12} />}
-                            {isSponsorship ? 'Sponsorship Invoice' : 'Event Invoice'}
+                            {donation ? 'Donation Receipt' : isSponsorship ? 'Sponsorship Invoice' : 'Event Invoice'}
                         </div>
-                        <h4 className="font-bold text-gray-900 dark:text-white text-lg">Alumni Meet 2026</h4>
+                        <h4 className="font-bold text-gray-900 dark:text-white text-lg">{getContributionEventTitle(voucher.event_id)}</h4>
                         <div className="flex items-center gap-1 text-xs text-gray-500 mt-1">
                             <Calendar size={12} />
-                            <span>Jan 25, 2026</span>
+                            <span>{donation ? new Date(voucher.created_at).toLocaleDateString() : 'Jan 25, 2026'}</span>
                         </div>
                     </div>
                     <div className="text-right">
@@ -56,9 +58,11 @@ const VoucherCard: React.FC<VoucherProps> = ({ voucher }) => {
                     </div>
                 </div>
 
-                <div className="mt-4 text-center">
-                    <p className="text-[10px] text-gray-400">Present this code at the venue entry.</p>
-                </div>
+                {!donation && (
+                    <div className="mt-4 text-center">
+                        <p className="text-[10px] text-gray-400">Present this code at the venue entry.</p>
+                    </div>
+                )}
             </div>
         </div>
     );
