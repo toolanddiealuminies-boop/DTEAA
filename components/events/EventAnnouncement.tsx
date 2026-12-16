@@ -1,8 +1,9 @@
 import React from 'react';
-import { Calendar, CheckCircle, Clock, MapPin } from 'lucide-react';
+import { Calendar, CheckCircle, Clock, Heart, MapPin } from 'lucide-react';
 import {
   formatDateTime,
   formatEventDate,
+  isEventOver,
   isRegistrationOpen,
   type AlumniEvent,
   type AlumniEventRegistration,
@@ -12,6 +13,7 @@ interface EventAnnouncementProps {
   event: AlumniEvent;
   registration: AlumniEventRegistration | null;
   onRegister: () => void;
+  onDonate: () => void;
   className?: string;
 }
 
@@ -28,6 +30,7 @@ const EventAnnouncement: React.FC<EventAnnouncementProps> = ({
   event,
   registration,
   onRegister,
+  onDonate,
   className = '',
 }) => {
   const isOpen = isRegistrationOpen(event);
@@ -92,6 +95,16 @@ const EventAnnouncement: React.FC<EventAnnouncementProps> = ({
             </button>
           ) : (
             <p className="font-semibold bg-white/10 rounded-lg px-4 py-3">Registration is closed</p>
+          )}
+          {!isEventOver(event) && (
+            <button
+              type="button"
+              onClick={onDonate}
+              className="w-full flex items-center justify-center gap-2 border-2 border-white/60 font-bold py-2.5 px-6 rounded-lg hover:bg-white/10 transition-colors focus:outline-none focus-visible:ring-4 focus-visible:ring-white"
+            >
+              <Heart className="w-5 h-5" aria-hidden="true" />
+              Donate
+            </button>
           )}
           {isOpen && event.registration_deadline && (
             <p className="flex lg:justify-center items-center gap-2 text-sm text-blue-100">

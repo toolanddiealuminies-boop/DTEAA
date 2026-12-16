@@ -20,6 +20,7 @@ import InvoiceModal from './InvoiceModal';
 import { Heart } from 'lucide-react';
 import PaymentInfoCard from './PaymentInfoCard';
 import EventAnnouncement from '../events/EventAnnouncement';
+import DonationPopup from '../events/DonationPopup';
 import { useAlumniMeet } from '../../lib/alumniMeet';
 
 interface DashboardProps {
@@ -43,6 +44,7 @@ const mockEvents: Event[] = [
 
 const Dashboard: React.FC<DashboardProps> = ({ userData, onLogout, onUserDataUpdate, onHomeClick, onEventRegister }) => {
   const { event: alumniMeet, registration: alumniMeetRegistration } = useAlumniMeet(userData.id);
+  const [isDonationOpen, setIsDonationOpen] = useState(false);
   // Initialize tab from URL query param or default to 'dashboard'
   const getInitialTab = () => {
     const params = new URLSearchParams(window.location.search);
@@ -410,6 +412,7 @@ const Dashboard: React.FC<DashboardProps> = ({ userData, onLogout, onUserDataUpd
     <EventAnnouncement
       event={alumniMeet}
       registration={alumniMeetRegistration}
+      onDonate={() => setIsDonationOpen(true)}
       onRegister={onEventRegister}
     />
   );
@@ -814,6 +817,10 @@ const Dashboard: React.FC<DashboardProps> = ({ userData, onLogout, onUserDataUpd
         eventId={selectedEventId || 'alumni-meet-2026'}
         onSuccess={handleSponsorSuccess}
       />
+
+      {alumniMeet && (
+        <DonationPopup event={alumniMeet} page="dashboard" open={isDonationOpen} onOpenChange={setIsDonationOpen} />
+      )}
 
       {/* Sponsor Promo Popup */}
       <SponsorPromoPopup

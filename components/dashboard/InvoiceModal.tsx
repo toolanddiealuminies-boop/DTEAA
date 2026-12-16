@@ -103,7 +103,7 @@ const InvoiceModal: React.FC<InvoiceModalProps> = ({ isOpen, onClose, invoice, u
                                     <h2 className="text-xl font-bold text-[#003366]">Dindigul Tool Engineering Alumni Association</h2>
                                     <p className="text-sm text-gray-600">43/16, Balasubramaniam Oil Mill Compound, Natham Road,</p>
                                     <p className="text-sm text-gray-600">Adianoothu, Dindigul - 624003</p>
-                                    <p className="text-sm text-gray-600">Email: toolanddie.aluminies@gmail.com</p>
+                                    <p className="text-sm text-gray-600">Email: contact@dteaa.com</p>
                                 </div>
                             </div>
 

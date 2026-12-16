@@ -259,12 +259,12 @@ const AboutPage: React.FC<AboutPageProps> = ({
               className="mt-8 text-center"
             >
               <a
-                href="mailto:toolanddie.aluminies@gmail.com"
+                href="mailto:contact@dteaa.com"
                 className="inline-flex items-center gap-3 px-6 py-4 bg-primary/10 rounded-xl hover:bg-primary/20 transition-colors"
               >
                 <Mail className="w-6 h-6 text-primary" />
                 <span className="text-lg font-medium text-primary">
-                  toolanddie.aluminies@gmail.com
+                  contact@dteaa.com
                 </span>
               </a>
             </motion.div>

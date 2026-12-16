@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Calendar, CheckCircle, Loader2, MapPin } from 'lucide-react';
+import { ArrowLeft, Calendar, CheckCircle, Heart, Loader2, MapPin } from 'lucide-react';
 import { Button, Card } from '../ui';
+import DonationPopup from './DonationPopup';
 import type { UserData } from '../../types';
 import {
   ATTENDANCE_LABELS,
@@ -8,6 +9,7 @@ import {
   formatDateTime,
   formatEventDate,
   getTotalAttendees,
+  isEventOver,
   isRegistrationOpen,
   parseFamilyCount,
   saveRegistration,
@@ -293,6 +295,7 @@ const EventRegistrationPage: React.FC<EventRegistrationPageProps> = ({ userData,
   const { event, registration, setRegistration, loading, error, reload } = useAlumniMeet(userData.id);
   const [editing, setEditing] = useState(false);
   const [justSaved, setJustSaved] = useState(false);
+  const [isDonationOpen, setIsDonationOpen] = useState(false);
 
   useEffect(() => {
     window.scrollTo({ top: 0 });
@@ -361,6 +364,28 @@ const EventRegistrationPage: React.FC<EventRegistrationPageProps> = ({ userData,
       <div className="space-y-6">
         <EventHeader event={event} />
         {content}
+        {!isEventOver(event) && (
+          <Card>
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div>
+                <h2 className="text-xl font-bold mb-1">Support the meet (optional)</h2>
+                <p className="text-light-text-secondary">
+                  You can donate any amount by UPI or bank transfer. You do not need to donate to register.
+                </p>
+              </div>
+              <Button
+                variant="outline"
+                size="lg"
+                className="shrink-0"
+                onClick={() => setIsDonationOpen(true)}
+                icon={<Heart className="w-5 h-5" aria-hidden="true" />}
+              >
+                Donate
+              </Button>
+            </div>
+          </Card>
+        )}
+        <DonationPopup event={event} page="registration" open={isDonationOpen} onOpenChange={setIsDonationOpen} />
       </div>
     );
   };

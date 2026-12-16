@@ -59,11 +59,15 @@ export const parseFamilyCount = (value: string): number | null => {
   return count >= 1 && count <= MAX_FAMILY_MEMBERS ? count : null;
 };
 
+/** End of the event day in IST. */
+const getEventEnd = (event: AlumniEvent): number =>
+  new Date(`${event.date}T00:00:00+05:30`).getTime() + 24 * 60 * 60 * 1000;
+
+export const isEventOver = (event: AlumniEvent): boolean => Date.now() > getEventEnd(event);
+
 /** Without a deadline, responses close at the end of the event day (IST). */
 const getClosingTime = (event: AlumniEvent): number =>
-  event.registration_deadline
-    ? new Date(event.registration_deadline).getTime()
-    : new Date(`${event.date}T00:00:00+05:30`).getTime() + 24 * 60 * 60 * 1000;
+  event.registration_deadline ? new Date(event.registration_deadline).getTime() : getEventEnd(event);
 
 export const isRegistrationOpen = (event: AlumniEvent): boolean => Date.now() <= getClosingTime(event);
 

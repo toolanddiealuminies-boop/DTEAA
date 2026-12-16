@@ -5,6 +5,7 @@ import OrganizationChart from './OrganizationChart';
 import Gallery from './Gallery';
 import { supabase } from '../../lib/supabaseClient';
 import EventAnnouncement from '../events/EventAnnouncement';
+import DonationPopup from '../events/DonationPopup';
 import { useAlumniMeet } from '../../lib/alumniMeet';
 
 import ConfirmationModal from '../ConfirmationModal';
@@ -19,6 +20,7 @@ interface HomePageProps {
 
 const HomePage: React.FC<HomePageProps> = ({ onLoginClick, onViewGallery, onViewAbout, userId, onEventRegister }) => {
     const { event, registration } = useAlumniMeet(userId);
+    const [isDonationOpen, setIsDonationOpen] = useState(false);
     const [isRegistered, setIsRegistered] = useState(false);
     const [showAlreadyRegisteredModal, setShowAlreadyRegisteredModal] = useState(false);
 
@@ -55,8 +57,12 @@ const HomePage: React.FC<HomePageProps> = ({ onLoginClick, onViewGallery, onView
                     event={event}
                     registration={registration}
                     onRegister={onEventRegister}
+                    onDonate={() => setIsDonationOpen(true)}
                     className="mb-8"
                 />
+            )}
+            {event && (
+                <DonationPopup event={event} page="home" open={isDonationOpen} onOpenChange={setIsDonationOpen} />
             )}
             <Hero onJoinClick={handleHeroAction} onLearnMoreClick={onViewAbout} />
             <About />

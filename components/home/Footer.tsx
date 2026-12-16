@@ -75,7 +75,7 @@ const Footer: React.FC<FooterProps> = ({ onViewAbout }) => {
                             </li>
                             <li className="flex items-center space-x-3 text-light-text-secondary dark:text-dark-text-secondary">
                                 <Mail className="w-5 h-5 text-primary shrink-0" />
-                                <span>toolanddie.aluminies@gmail.com</span>
+                                <span>contact@dteaa.com</span>
                             </li>
                         </ul>
                     </div>
