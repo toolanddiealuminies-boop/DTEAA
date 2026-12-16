@@ -19,6 +19,10 @@ export const ATTENDANCE_LABELS: Record<AttendanceStatus, string> = {
   not_attending: 'No, I will not be attending.',
 };
 
+/** One T-shirt per attending alumnus. Must match the database check constraint. */
+export const TSHIRT_SIZES = ['S', 'M', 'L', 'XL', 'XXL', '3XL'] as const;
+export type TshirtSize = (typeof TSHIRT_SIZES)[number];
+
 export interface AlumniEvent {
   id: string;
   slug: string;
@@ -37,13 +41,15 @@ export interface AlumniEventRegistration {
   attendance_status: AttendanceStatus;
   family_member_count: number;
   total_participants: number;
+  /** Null when not attending, or for responses saved before sizes were asked. */
+  tshirt_size: TshirtSize | null;
   created_at: string;
   updated_at: string;
 }
 
 const EVENT_COLUMNS = 'id, slug, title, date, location, description, registration_deadline, banner_url';
 const REGISTRATION_COLUMNS =
-  'id, user_id, alumni_id, attendance_status, family_member_count, total_participants, created_at, updated_at';
+  'id, user_id, alumni_id, attendance_status, family_member_count, total_participants, tshirt_size, created_at, updated_at';
 
 // --- Rules -----------------------------------------------------------------
 
@@ -78,7 +84,15 @@ export const getAttendanceStats = (registrations: AlumniEventRegistration[]) => 
   const withFamily = count('attending_with_family');
   const attending = withoutFamily + withFamily;
   const familyMembers = registrations.reduce((sum, r) => sum + r.family_member_count, 0);
+  const tshirtSizes = Object.fromEntries(
+    TSHIRT_SIZES.map(size => [size, registrations.filter(r => r.tshirt_size === size).length]),
+  ) as Record<TshirtSize, number>;
+  const tshirtMissing = registrations.filter(
+    r => r.attendance_status !== 'not_attending' && !r.tshirt_size,
+  ).length;
   return {
+    tshirtSizes,
+    tshirtMissing,
     responses: registrations.length,
     attending,
     notAttending: count('not_attending'),
@@ -149,6 +163,7 @@ export const saveRegistration = async (
   alumniId: string,
   status: AttendanceStatus,
   familyMembers: number,
+  tshirtSize: TshirtSize | null,
 ): Promise<AlumniEventRegistration> => {
   const { data, error } = await supabase
     .from('event_registrations')
@@ -161,6 +176,7 @@ export const saveRegistration = async (
         attending: status !== 'not_attending',
         family_member_count: familyMembers,
         total_participants: getTotalAttendees(status, familyMembers),
+        tshirt_size: status === 'not_attending' ? null : tshirtSize,
       },
       { onConflict: 'user_id,event_id' },
     )

@@ -6,6 +6,7 @@ import type { UserData } from '../../types';
 import {
   ATTENDANCE_LABELS,
   MAX_FAMILY_MEMBERS,
+  TSHIRT_SIZES,
   formatDateTime,
   formatEventDate,
   getTotalAttendees,
@@ -17,6 +18,7 @@ import {
   type AlumniEvent,
   type AlumniEventRegistration,
   type AttendanceStatus,
+  type TshirtSize,
 } from '../../lib/alumniMeet';
 
 interface EventRegistrationPageProps {
@@ -26,6 +28,7 @@ interface EventRegistrationPageProps {
 }
 
 const FAMILY_COUNT_ERROR = `Enter a whole number from 1 to ${MAX_FAMILY_MEMBERS}.`;
+const TSHIRT_ERROR = 'Choose your T-shirt size.';
 
 const AttendeeTable: React.FC<{ alumni: number; family: number | null; total: number | null }> = ({
   alumni,
@@ -105,6 +108,18 @@ const SavedRegistration: React.FC<{
         family={registration.family_member_count}
         total={registration.total_participants}
       />
+      {isAttending && (
+        <p className="mt-4">
+          <span className="text-light-text-secondary">T-shirt size: </span>
+          {registration.tshirt_size ? (
+            <span className="font-semibold">{registration.tshirt_size}</span>
+          ) : (
+            <span className="font-semibold text-error-light">
+              Not chosen yet.{isOpen ? ' Select Update response to add it.' : ''}
+            </span>
+          )}
+        </p>
+      )}
 
       <p className="text-sm text-light-text-secondary mt-6">
         Last updated {formatDateTime(registration.updated_at)}.{' '}
@@ -133,14 +148,18 @@ const RegistrationFormCard: React.FC<{
   const [familyInput, setFamilyInput] = useState(
     registration?.family_member_count ? String(registration.family_member_count) : '',
   );
+  const [tshirtSize, setTshirtSize] = useState<TshirtSize | null>(registration?.tshirt_size ?? null);
   const [statusError, setStatusError] = useState('');
   const [familyError, setFamilyError] = useState('');
+  const [tshirtError, setTshirtError] = useState('');
+  const tshirtRef = useRef<HTMLFieldSetElement>(null);
   const [submitError, setSubmitError] = useState('');
   const [saving, setSaving] = useState(false);
   const submittingRef = useRef(false); // Blocks a second submit before re-render.
   const familyRef = useRef<HTMLInputElement>(null);
 
   const withFamily = status === 'attending_with_family';
+  const isAttending = status !== null && status !== 'not_attending';
   const familyCount = withFamily ? parseFamilyCount(familyInput) : 0;
   const total = status && familyCount !== null ? getTotalAttendees(status, familyCount) : null;
 
@@ -156,6 +175,7 @@ const RegistrationFormCard: React.FC<{
     setStatus(next);
     setStatusError('');
     setFamilyError('');
+    setTshirtError('');
     if (next !== 'attending_with_family') setFamilyInput('');
   };
 
@@ -173,11 +193,22 @@ const RegistrationFormCard: React.FC<{
       familyRef.current?.focus();
       return;
     }
+    if (isAttending && !tshirtSize) {
+      setTshirtError(TSHIRT_ERROR);
+      tshirtRef.current?.querySelector('input')?.focus();
+      return;
+    }
 
     submittingRef.current = true;
     setSaving(true);
     try {
-      onSaved(await saveRegistration(userData.id, userData.alumniId, status, familyCount));
+      onSaved(await saveRegistration(
+        userData.id,
+        userData.alumniId,
+        status,
+        familyCount,
+        isAttending ? tshirtSize : null,
+      ));
     } catch (err) {
       setSubmitError((err as Error).message);
       setSaving(false);
@@ -262,6 +293,45 @@ const RegistrationFormCard: React.FC<{
               <p id="family-error" role="alert" className="text-error-light text-sm mt-2">{familyError}</p>
             )}
           </div>
+        )}
+
+        {isAttending && (
+          <fieldset
+            ref={tshirtRef}
+            disabled={saving}
+            aria-describedby={tshirtError ? 'tshirt-hint tshirt-error' : 'tshirt-hint'}
+          >
+            <legend className="font-bold mb-1">Your T-shirt size</legend>
+            <p id="tshirt-hint" className="text-sm text-light-text-secondary mb-3">
+              Each attending alumnus gets one ALUMNI MEET 2027 T-shirt.
+            </p>
+            <div className="flex flex-wrap gap-3">
+              {TSHIRT_SIZES.map(size => (
+                <label
+                  key={size}
+                  className={`flex items-center justify-center min-w-[4rem] px-4 py-3 rounded-lg border-2 cursor-pointer font-semibold transition-colors focus-within:ring-2 focus-within:ring-primary focus-within:ring-offset-2 ${
+                    tshirtSize === size ? 'border-primary bg-primary/5 text-primary' : 'border-light-border hover:border-primary/50'
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name="tshirt-size"
+                    value={size}
+                    checked={tshirtSize === size}
+                    onChange={() => {
+                      setTshirtSize(size);
+                      setTshirtError('');
+                    }}
+                    className="sr-only"
+                  />
+                  {size}
+                </label>
+              ))}
+            </div>
+            {tshirtError && (
+              <p id="tshirt-error" role="alert" className="text-error-light text-sm mt-2">{tshirtError}</p>
+            )}
+          </fieldset>
         )}
 
         {status && (

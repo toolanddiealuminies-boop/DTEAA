@@ -9,6 +9,7 @@ import {
   formatDateTime,
   formatEventDate,
   getAttendanceStats,
+  TSHIRT_SIZES,
   updateAlumniMeet,
   type AlumniEvent,
   type AlumniEventRegistration,
@@ -155,6 +156,7 @@ const AlumniMeetAdmin: React.FC<AlumniMeetAdminProps> = ({ users }) => {
       'Attendance': SHORT_LABELS[registration.attendance_status],
       'Family Members': registration.family_member_count,
       'Total Attendees': registration.total_participants,
+      'T-shirt Size': registration.attendance_status === 'not_attending' ? '' : registration.tshirt_size || 'Not chosen',
       'Registered At': formatDateTime(registration.created_at),
       'Updated At': formatDateTime(registration.updated_at),
     })));
@@ -219,6 +221,23 @@ const AlumniMeetAdmin: React.FC<AlumniMeetAdminProps> = ({ users }) => {
 
       <EventSettings event={event} onSaved={setEvent} />
 
+      <section aria-labelledby="tshirt-summary" className="border border-gray-200 rounded-xl p-5">
+        <h4 id="tshirt-summary" className="font-bold">T-shirt sizes</h4>
+        <p className="text-sm text-gray-600 mb-3">One T-shirt per attending alumnus.</p>
+        <dl className="grid grid-cols-3 sm:grid-cols-7 gap-2">
+          {TSHIRT_SIZES.map(size => (
+            <div key={size} className="bg-gray-50 rounded-lg p-3 text-center">
+              <dt className="text-sm text-gray-600">{size}</dt>
+              <dd className="text-2xl font-bold">{stats.tshirtSizes[size]}</dd>
+            </div>
+          ))}
+          <div className="bg-amber-50 rounded-lg p-3 text-center">
+            <dt className="text-sm text-amber-800">Not chosen</dt>
+            <dd className="text-2xl font-bold text-amber-900">{stats.tshirtMissing}</dd>
+          </div>
+        </dl>
+      </section>
+
       <div className="overflow-x-auto rounded-xl border border-gray-200">
         <table className="w-full text-left text-sm">
           <thead className="bg-gray-50 text-gray-600">
@@ -228,12 +247,13 @@ const AlumniMeetAdmin: React.FC<AlumniMeetAdminProps> = ({ users }) => {
               <th scope="col" className="px-5 py-3">Attendance</th>
               <th scope="col" className="px-5 py-3 text-right">Family</th>
               <th scope="col" className="px-5 py-3 text-right">Total</th>
+              <th scope="col" className="px-5 py-3">T-shirt</th>
               <th scope="col" className="px-5 py-3">Updated</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-100">
             {rows.length === 0 && (
-              <tr><td colSpan={6} className="px-5 py-8 text-center text-gray-600">No responses yet.</td></tr>
+              <tr><td colSpan={7} className="px-5 py-8 text-center text-gray-600">No responses yet.</td></tr>
             )}
             {rows.map(({ registration, name, email, mobile }) => (
               <tr key={registration.id}>
@@ -252,6 +272,11 @@ const AlumniMeetAdmin: React.FC<AlumniMeetAdminProps> = ({ users }) => {
                 </td>
                 <td className="px-5 py-3 text-right">{registration.family_member_count}</td>
                 <td className="px-5 py-3 text-right font-semibold">{registration.total_participants}</td>
+                <td className="px-5 py-3 font-semibold">
+                  {registration.attendance_status === 'not_attending'
+                    ? '–'
+                    : registration.tshirt_size || <span className="text-amber-700 font-normal">Not chosen</span>}
+                </td>
                 <td className="px-5 py-3 whitespace-nowrap">{formatDateTime(registration.updated_at)}</td>
               </tr>
             ))}
