@@ -12,11 +12,28 @@ import type { UserData } from './types';
 import HomePage from './components/home/HomePage';
 import GalleryPage from './components/GalleryPage';
 import AboutPage from './components/AboutPage';
+import PrivacyPolicyPage from './components/PrivacyPolicyPage';
 import ConfirmationModal from './components/ConfirmationModal';
 import GuestSponsorPage from './components/GuestSponsorPage';
 import PendingPaymentPage from './components/PendingPaymentPage';
 import EventRegistrationPage from './components/events/EventRegistrationPage';
 import { EVENT_REGISTRATION_PATH } from './lib/alumniMeet';
+
+const PRIVACY_POLICY_PATH = '/privacy-policy';
+
+const normalizePathname = (rawPath: string): string => {
+  const pathOnly = rawPath.split(/[?#]/)[0] || '/';
+  return pathOnly.length > 1 ? pathOnly.replace(/\/+$/, '') : pathOnly;
+};
+
+const getInitialPathname = (): string => {
+  const url = new URL(window.location.href);
+  const redirectedPath = url.searchParams.get('redirect');
+  if (redirectedPath && redirectedPath.startsWith('/')) {
+    return normalizePathname(redirectedPath);
+  }
+  return normalizePathname(url.pathname);
+};
 
 // Remembers that a visitor chose to register before signing in. Google sign-in
 // returns to the site root, so this has to survive a full page load.
@@ -92,6 +109,7 @@ const App: React.FC = () => {
   const [showLogin, setShowLogin] = useState(false); // New state for Home Page vs Login
   const [showGallery, setShowGallery] = useState(false); // Gallery page state
   const [showAbout, setShowAbout] = useState(false); // About page state
+  const [showPrivacyPolicy, setShowPrivacyPolicy] = useState<boolean>(() => getInitialPathname() === PRIVACY_POLICY_PATH);
   const [showHomePage, setShowHomePage] = useState(false); // Home page state override
   const [isSponsorPage, setIsSponsorPage] = useState(window.location.pathname === '/sponsor-us'); // New state for Guest Sponsor Page
   const [showEventRegistration, setShowEventRegistration] = useState(window.location.pathname === EVENT_REGISTRATION_PATH);
@@ -613,6 +631,16 @@ const App: React.FC = () => {
     }
   }, [loading, session, isRegistered, userData?.status, showEventRegistration]);
 
+  const openPrivacyPolicy = useCallback(() => {
+    setShowGallery(false);
+    setShowAbout(false);
+    setIsSponsorPage(false);
+    setShowEventRegistration(false);
+    setShowLogin(false);
+    setShowPrivacyPolicy(true);
+    window.scrollTo({ top: 0 });
+  }, []);
+
   // --- Browser History Sync (Fix for Back/Forward buttons) ---
   useEffect(() => {
     const resolveCurrentPath = () => {
@@ -629,29 +657,33 @@ const App: React.FC = () => {
 
     const handlePopState = () => {
       const path = resolveCurrentPath();
-      console.log('Navigating to:', path);
+      const normalizedPath = normalizePathname(path);
+      console.log('Navigating to:', normalizedPath);
 
       // Reset all "page" states first
       setShowLogin(false);
       setShowGallery(false);
       setShowAbout(false);
+      setShowPrivacyPolicy(false);
       setIsSponsorPage(false);
       setShowEventRegistration(false);
       setShowHomePage(false); // Default to Main Logic
 
-      if (path === '/login') {
+      if (normalizedPath === '/login') {
         if (!session) setShowLogin(true);
-      } else if (path === '/gallery') {
+      } else if (normalizedPath === '/gallery') {
         setShowGallery(true);
-      } else if (path === '/about') {
+      } else if (normalizedPath === '/about') {
         setShowAbout(true);
-      } else if (path === '/admin') {
+      } else if (normalizedPath === PRIVACY_POLICY_PATH) {
+        setShowPrivacyPolicy(true);
+      } else if (normalizedPath === '/admin') {
         if (userData?.role === 'admin') setIsAdminView(true);
-      } else if (path === '/dashboard') {
+      } else if (normalizedPath === '/dashboard') {
         if (session) setShowHomePage(false); // Triggers dashboard view
-      } else if (path === '/sponsor-us') {
+      } else if (normalizedPath === '/sponsor-us') {
         setIsSponsorPage(true);
-      } else if (path === EVENT_REGISTRATION_PATH) {
+      } else if (normalizedPath === EVENT_REGISTRATION_PATH) {
         setShowEventRegistration(true);
       } else {
         // Home or unknown -> Default view
@@ -674,7 +706,8 @@ const App: React.FC = () => {
   // Update URL when State Changes
   useEffect(() => {
     let path = '/';
-    if (showGallery) path = '/gallery';
+    if (showPrivacyPolicy) path = PRIVACY_POLICY_PATH;
+    else if (showGallery) path = '/gallery';
     else if (showAbout) path = '/about';
     else if (showEventRegistration) path = EVENT_REGISTRATION_PATH;
     else if (isAdminView) path = '/admin';
@@ -687,7 +720,7 @@ const App: React.FC = () => {
     if (window.location.pathname !== path) {
       window.history.pushState(null, '', path);
     }
-  }, [showGallery, showAbout, isAdminView, showLogin, session, showHomePage, isRegistered, isSponsorPage, showEventRegistration]);
+  }, [showPrivacyPolicy, showGallery, showAbout, isAdminView, showLogin, session, showHomePage, isRegistered, isSponsorPage, showEventRegistration]);
   // -------------------------------------------------------------
 
   // logout
@@ -1356,6 +1389,24 @@ const App: React.FC = () => {
     );
   }
 
+  // If showing Privacy Policy page (always publicly accessible without authentication)
+  if (showPrivacyPolicy) {
+    return (
+      <PrivacyPolicyPage
+        onBack={() => { setShowPrivacyPolicy(false); setShowHomePage(true); }}
+        onViewAbout={() => { setShowPrivacyPolicy(false); setShowAbout(true); }}
+        onViewGallery={() => { setShowPrivacyPolicy(false); setShowGallery(true); }}
+        onLoginClick={() => { setShowPrivacyPolicy(false); setShowLogin(true); }}
+        isLoggedIn={!!session}
+        userName={userData?.personal?.firstName}
+        onLogout={() => { setShowPrivacyPolicy(false); handleLogoutClick(); }}
+        onDashboardClick={() => { setShowPrivacyPolicy(false); setShowHomePage(false); }}
+        isAdmin={userData?.role === 'admin'}
+        onAdminClick={() => { setShowPrivacyPolicy(false); setIsAdminView(true); }}
+      />
+    );
+  }
+
   // If user is PENDING, show the payment page instead of Dashboard
   if (session && isRegistered && userData?.status === 'pending' && !isAdminView && !showHomePage && !showEventRegistration) {
     return (
@@ -1373,6 +1424,7 @@ const App: React.FC = () => {
           userData={userData!}
           onLogout={handleLogoutClick}
           onHomeClick={() => setShowHomePage(true)}
+          onViewPrivacyPolicy={openPrivacyPolicy}
         />
       </>
     );
@@ -1397,6 +1449,7 @@ const App: React.FC = () => {
           onLogout={handleLogoutClick}
           onHomeClick={() => setShowHomePage(true)}
           onEventRegister={openEventRegistration}
+          onViewPrivacyPolicy={openPrivacyPolicy}
         />
       </>
     );
@@ -1423,6 +1476,7 @@ const App: React.FC = () => {
       isRegistrationPage={isRegistration}
       onViewGallery={() => { setShowEventRegistration(false); setShowGallery(true); }}
       onViewAbout={() => { setShowEventRegistration(false); setShowAbout(true); }}
+      onViewPrivacyPolicy={openPrivacyPolicy}
       onDashboardClick={() => { setShowEventRegistration(false); setShowHomePage(false); }}
     >
       {/* Logout Confirmation Modal */}

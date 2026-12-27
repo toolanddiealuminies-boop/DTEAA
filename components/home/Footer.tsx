@@ -3,9 +3,24 @@ import { Facebook, Twitter, Linkedin, Instagram, Mail, Phone, MapPin } from 'luc
 
 interface FooterProps {
     onViewAbout?: () => void;
+    onViewPrivacyPolicy?: () => void;
 }
 
-const Footer: React.FC<FooterProps> = ({ onViewAbout }) => {
+const Footer: React.FC<FooterProps> = ({ onViewAbout, onViewPrivacyPolicy }) => {
+    const handlePrivacyPolicyClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
+        if (
+            onViewPrivacyPolicy &&
+            !e.metaKey &&
+            !e.ctrlKey &&
+            !e.shiftKey &&
+            !e.altKey &&
+            e.button === 0
+        ) {
+            e.preventDefault();
+            onViewPrivacyPolicy();
+        }
+    };
+
     return (
         <footer id="footer" className="bg-light-card dark:bg-dark-card border-t border-light-border dark:border-dark-border pt-16 pb-8 transition-colors duration-300">
             <div className="container mx-auto px-4">
@@ -58,6 +73,15 @@ const Footer: React.FC<FooterProps> = ({ onViewAbout }) => {
                                     Contact
                                 </a>
                             </li>
+                            <li>
+                                <a
+                                    href="/privacy-policy"
+                                    onClick={handlePrivacyPolicyClick}
+                                    className="text-light-text-secondary dark:text-dark-text-secondary hover:text-primary transition-colors"
+                                >
+                                    Privacy Policy
+                                </a>
+                            </li>
                         </ul>
                     </div>
 
@@ -81,8 +105,16 @@ const Footer: React.FC<FooterProps> = ({ onViewAbout }) => {
                     </div>
                 </div>
 
-                <div className="border-t border-light-border dark:border-dark-border pt-8 text-center text-light-text-secondary dark:text-dark-text-secondary text-sm">
+                <div className="border-t border-light-border dark:border-dark-border pt-8 text-center text-light-text-secondary dark:text-dark-text-secondary text-sm flex flex-col sm:flex-row items-center justify-center gap-2 sm:gap-4">
                     <p>&copy; {new Date().getFullYear()} DTE Alumni Association. All rights reserved.</p>
+                    <span className="hidden sm:inline" aria-hidden="true">|</span>
+                    <a
+                        href="/privacy-policy"
+                        onClick={handlePrivacyPolicyClick}
+                        className="hover:text-primary underline-offset-2 hover:underline transition-colors"
+                    >
+                        Privacy Policy
+                    </a>
                 </div>
             </div>
         </footer>

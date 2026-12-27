@@ -8,9 +8,10 @@ interface PendingPaymentPageProps {
     userData: UserData;
     onLogout: () => void;
     onHomeClick?: () => void;
+    onViewPrivacyPolicy?: () => void;
 }
 
-const PendingPaymentPage: React.FC<PendingPaymentPageProps> = ({ userData, onLogout, onHomeClick }) => {
+const PendingPaymentPage: React.FC<PendingPaymentPageProps> = ({ userData, onLogout, onHomeClick, onViewPrivacyPolicy }) => {
     const [copied, setCopied] = useState('');
     const [receiptFile, setReceiptFile] = useState<File | null>(null);
     const [receiptPreview, setReceiptPreview] = useState<string | null>(null);
@@ -411,7 +412,7 @@ const PendingPaymentPage: React.FC<PendingPaymentPageProps> = ({ userData, onLog
                 </div>
             </main>
 
-            <Footer />
+            <Footer onViewPrivacyPolicy={onViewPrivacyPolicy} />
         </div>
     );
 };
