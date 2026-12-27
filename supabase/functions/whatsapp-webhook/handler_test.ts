@@ -1,0 +1,984 @@
+import {
+  bytesToHex,
+  calculateBackoffSeconds,
+  fallbackReply,
+  isValidDeliveryStatusTransition,
+  languagePrompt,
+  mainMenu,
+  phaseOneOptionReply,
+  unsupportedMessageReply,
+  type DeliveryStatus,
+  type Locale,
+} from "./helpers.ts";
+import { createWebhookHandler, dispatchOutboxBatch } from "./handler.ts";
+import {
+  createWhatsAppGraphSender,
+  type ClaimInboundInput,
+  type ClaimInboundResult,
+  type CompleteOutboxSentResult,
+  type EnqueueOutboxInput,
+  type EnqueueOutboxResult,
+  type OutboxFailureResult,
+  type OutboxItem,
+  type SendTextResult,
+  type WhatsAppGraphSender,
+  type WhatsAppStore,
+} from "./store.ts";
+
+const TEST_SECRET = "test-meta-app-secret";
+const TEST_VERIFY_TOKEN = "test-verify-token-9f8e7d";
+const TEST_PHONE_ID = "123456789012345";
+const TEST_WEBHOOK_URL = "https://example.supabase.co/functions/v1/whatsapp-webhook";
+
+async function signRaw(bytes: Uint8Array, secret = TEST_SECRET): Promise<string> {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const buffer = bytes.buffer.slice(
+    bytes.byteOffset,
+    bytes.byteOffset + bytes.byteLength,
+  ) as ArrayBuffer;
+  const digest = new Uint8Array(await crypto.subtle.sign("HMAC", key, buffer));
+  return `sha256=${bytesToHex(digest)}`;
+}
+
+function makeMessagePayload(
+  message: Record<string, unknown>,
+  options: {
+    object?: unknown;
+    field?: unknown;
+    phoneNumberId?: unknown;
+  } = {},
+) {
+  const metadata = "phoneNumberId" in options
+    ? (options.phoneNumberId === undefined ? {} : { phone_number_id: options.phoneNumberId })
+    : { phone_number_id: TEST_PHONE_ID };
+
+  return {
+    object: "object" in options ? options.object : "whatsapp_business_account",
+    entry: [
+      {
+        changes: [
+          {
+            field: "field" in options ? options.field : "messages",
+            value: {
+              metadata,
+              messages: [message],
+            },
+          },
+        ],
+      },
+    ],
+  };
+}
+
+function makeStatusPayload(statuses: Array<Record<string, unknown>>) {
+  return {
+    object: "whatsapp_business_account",
+    entry: [
+      {
+        changes: [
+          {
+            field: "messages",
+            value: {
+              metadata: { phone_number_id: TEST_PHONE_ID },
+              statuses,
+            },
+          },
+        ],
+      },
+    ],
+  };
+}
+
+async function signedPost(
+  payload: unknown,
+  options: {
+    secret?: string;
+    signatureHeader?: string | null;
+  } = {},
+): Promise<Request> {
+  const bytes = typeof payload === "string"
+    ? new TextEncoder().encode(payload)
+    : payload instanceof Uint8Array
+    ? payload
+    : new TextEncoder().encode(JSON.stringify(payload));
+
+  const headers = new Headers({ "content-type": "application/json" });
+  if (options.signatureHeader === undefined) {
+    headers.set("x-hub-signature-256", await signRaw(bytes, options.secret ?? TEST_SECRET));
+  } else if (options.signatureHeader !== null) {
+    headers.set("x-hub-signature-256", options.signatureHeader);
+  }
+
+  return new Request(TEST_WEBHOOK_URL, {
+    method: "POST",
+    headers,
+    body: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer,
+  });
+}
+
+type ConvRecord = {
+  id: string;
+  phoneE164: string;
+  preferredLanguage: Locale | null;
+  currentStep: string;
+  status: "active" | "closed" | "handed_off";
+  lastInboundAt: number;
+  lastOutboundAt: number | null;
+};
+
+type MsgRecord = {
+  id: string;
+  conversationId: string;
+  providerMessageId: string;
+  direction: "inbound" | "outbound";
+  messageType: string;
+  textBody: string | null;
+  processingStatus: "received" | "processing" | "processed" | "failed";
+  claimToken: string | null;
+  leaseExpiresAt: number | null;
+  processingAttempts: number;
+  deliveryStatus: DeliveryStatus | null;
+  deliveryStatusUpdatedAt: string | null;
+  lastError: string | null;
+};
+
+type OutboxRecord = {
+  id: string;
+  conversationId: string;
+  inboundMessageId: string;
+  recipientPhoneE164: string;
+  textBody: string;
+  status: "pending" | "dispatching" | "sent" | "failed";
+  attemptCount: number;
+  maxAttempts: number;
+  nextAttemptAt: number;
+  claimToken: string | null;
+  leaseExpiresAt: number | null;
+  providerMessageId: string | null;
+  lastError: string | null;
+  sentAt: number | null;
+};
+
+type PendingStatusRecord = {
+  providerMessageId: string;
+  deliveryStatus: DeliveryStatus;
+  statusTimestamp: string | null;
+};
+
+// Synchronous JS state transitions faithfully mirror Postgres row-level locking
+// and UNIQUE constraints in 20261227010000_whatsapp_chatbot_phase1_hardening.sql.
+class InMemoryWhatsAppStore implements WhatsAppStore {
+  nowMs = Date.parse("2026-12-27T12:00:00.000Z");
+  conversations = new Map<string, ConvRecord>();
+  messages = new Map<string, MsgRecord>();
+  outbox = new Map<string, OutboxRecord>();
+  pendingStatuses = new Map<string, PendingStatusRecord>();
+
+  advanceSeconds(seconds: number) {
+    this.nowMs += seconds * 1000;
+  }
+
+  getConversationByPhone(phone: string): ConvRecord | undefined {
+    return this.conversations.get(phone);
+  }
+
+  getMessageByProviderId(providerMessageId: string): MsgRecord | undefined {
+    return this.messages.get(providerMessageId);
+  }
+
+  listOutbox(): OutboxRecord[] {
+    return Array.from(this.outbox.values());
+  }
+
+  private findMessageById(id: string): MsgRecord | undefined {
+    for (const msg of this.messages.values()) {
+      if (msg.id === id) return msg;
+    }
+    return undefined;
+  }
+
+  private findOutboxByInboundId(inboundId: string): OutboxRecord | undefined {
+    for (const ob of this.outbox.values()) {
+      if (ob.inboundMessageId === inboundId) return ob;
+    }
+    return undefined;
+  }
+
+  async claimInboundMessage(input: ClaimInboundInput): Promise<ClaimInboundResult> {
+    let conv = this.conversations.get(input.phoneE164);
+    if (!conv) {
+      conv = {
+        id: crypto.randomUUID(),
+        phoneE164: input.phoneE164,
+        preferredLanguage: null,
+        currentStep: "choose_language",
+        status: "active",
+        lastInboundAt: this.nowMs,
+        lastOutboundAt: null,
+      };
+      this.conversations.set(input.phoneE164, conv);
+    } else {
+      conv.lastInboundAt = Math.max(conv.lastInboundAt, this.nowMs);
+    }
+
+    const existing = this.messages.get(input.providerMessageId);
+    if (!existing) {
+      const id = crypto.randomUUID();
+      const token = crypto.randomUUID();
+      this.messages.set(input.providerMessageId, {
+        id,
+        conversationId: conv.id,
+        providerMessageId: input.providerMessageId,
+        direction: "inbound",
+        messageType: input.messageType,
+        textBody: input.textBody,
+        processingStatus: "processing",
+        claimToken: token,
+        leaseExpiresAt: this.nowMs + input.leaseSeconds * 1000,
+        processingAttempts: 1,
+        deliveryStatus: null,
+        deliveryStatusUpdatedAt: null,
+        lastError: null,
+      });
+      return {
+        claimed: true,
+        claimOutcome: "claimed",
+        conversationId: conv.id,
+        preferredLanguage: conv.preferredLanguage,
+        currentStep: conv.currentStep,
+        conversationStatus: conv.status,
+        inboundMessageId: id,
+        claimToken: token,
+        processingAttempts: 1,
+      };
+    }
+
+    if (existing.direction !== "inbound") {
+      return {
+        claimed: false,
+        claimOutcome: "conflict_non_inbound",
+        conversationId: conv.id,
+        preferredLanguage: conv.preferredLanguage,
+        currentStep: conv.currentStep,
+        conversationStatus: conv.status,
+        inboundMessageId: null,
+        claimToken: null,
+        processingAttempts: 0,
+      };
+    }
+
+    if (this.findOutboxByInboundId(existing.id)) {
+      existing.processingStatus = "processed";
+      existing.leaseExpiresAt = null;
+      return {
+        claimed: false,
+        claimOutcome: "duplicate_already_enqueued",
+        conversationId: conv.id,
+        preferredLanguage: conv.preferredLanguage,
+        currentStep: conv.currentStep,
+        conversationStatus: conv.status,
+        inboundMessageId: existing.id,
+        claimToken: null,
+        processingAttempts: existing.processingAttempts,
+      };
+    }
+
+    if (existing.processingStatus === "processed") {
+      return {
+        claimed: false,
+        claimOutcome: "duplicate_processed",
+        conversationId: conv.id,
+        preferredLanguage: conv.preferredLanguage,
+        currentStep: conv.currentStep,
+        conversationStatus: conv.status,
+        inboundMessageId: existing.id,
+        claimToken: null,
+        processingAttempts: existing.processingAttempts,
+      };
+    }
+
+    if (
+      existing.processingStatus === "processing" &&
+      existing.leaseExpiresAt !== null &&
+      existing.leaseExpiresAt > this.nowMs
+    ) {
+      return {
+        claimed: false,
+        claimOutcome: "in_flight",
+        conversationId: conv.id,
+        preferredLanguage: conv.preferredLanguage,
+        currentStep: conv.currentStep,
+        conversationStatus: conv.status,
+        inboundMessageId: existing.id,
+        claimToken: null,
+        processingAttempts: existing.processingAttempts,
+      };
+    }
+
+    if (existing.processingAttempts >= input.maxAttempts) {
+      existing.processingStatus = "failed";
+      existing.leaseExpiresAt = null;
+      existing.lastError = "max_processing_attempts_exceeded";
+      return {
+        claimed: false,
+        claimOutcome: "max_attempts_exceeded",
+        conversationId: conv.id,
+        preferredLanguage: conv.preferredLanguage,
+        currentStep: conv.currentStep,
+        conversationStatus: conv.status,
+        inboundMessageId: existing.id,
+        claimToken: null,
+        processingAttempts: existing.processingAttempts,
+      };
+    }
+
+    const token = crypto.randomUUID();
+    existing.processingStatus = "processing";
+    existing.claimToken = token;
+    existing.leaseExpiresAt = this.nowMs + input.leaseSeconds * 1000;
+    existing.processingAttempts += 1;
+
+    return {
+      claimed: true,
+      claimOutcome: "reclaimed",
+      conversationId: conv.id,
+      preferredLanguage: conv.preferredLanguage,
+      currentStep: conv.currentStep,
+      conversationStatus: conv.status,
+      inboundMessageId: existing.id,
+      claimToken: token,
+      processingAttempts: existing.processingAttempts,
+    };
+  }
+
+  async enqueueOutboxAndCompleteInbound(
+    input: EnqueueOutboxInput,
+  ): Promise<EnqueueOutboxResult> {
+    const msg = this.findMessageById(input.inboundMessageId);
+    if (
+      !msg ||
+      msg.claimToken !== input.claimToken ||
+      msg.processingStatus !== "processing"
+    ) {
+      return { enqueued: false, outboxId: null, alreadyExisted: false };
+    }
+
+    const conv = Array.from(this.conversations.values()).find(
+      (c) => c.id === input.conversationId,
+    );
+    if (conv) {
+      if (input.conversationChanges.preferred_language) {
+        conv.preferredLanguage = input.conversationChanges.preferred_language;
+      }
+      if (input.conversationChanges.current_step) {
+        conv.currentStep = input.conversationChanges.current_step;
+      }
+      if (input.conversationChanges.status) {
+        conv.status = input.conversationChanges.status;
+      }
+    }
+
+    const existingOb = this.findOutboxByInboundId(input.inboundMessageId);
+    let outboxId: string;
+    let alreadyExisted = false;
+    if (existingOb) {
+      outboxId = existingOb.id;
+      alreadyExisted = true;
+    } else {
+      outboxId = crypto.randomUUID();
+      this.outbox.set(outboxId, {
+        id: outboxId,
+        conversationId: input.conversationId,
+        inboundMessageId: input.inboundMessageId,
+        recipientPhoneE164: input.recipientPhoneE164,
+        textBody: input.replyBody,
+        status: "pending",
+        attemptCount: 0,
+        maxAttempts: input.maxAttempts,
+        nextAttemptAt: this.nowMs,
+        claimToken: null,
+        leaseExpiresAt: null,
+        providerMessageId: null,
+        lastError: null,
+        sentAt: null,
+      });
+    }
+
+    msg.processingStatus = "processed";
+    msg.leaseExpiresAt = null;
+    msg.lastError = null;
+    return { enqueued: true, outboxId, alreadyExisted };
+  }
+
+  async markInboundFailed(
+    inboundMessageId: string,
+    claimToken: string,
+    errorCode: string,
+  ): Promise<boolean> {
+    const msg = this.findMessageById(inboundMessageId);
+    if (
+      !msg ||
+      msg.claimToken !== claimToken ||
+      msg.processingStatus !== "processing"
+    ) {
+      return false;
+    }
+    msg.processingStatus = "failed";
+    msg.leaseExpiresAt = null;
+    msg.lastError = errorCode.slice(0, 200);
+    return true;
+  }
+
+  async claimOutboxBatch(
+    limit: number,
+    leaseSeconds: number,
+    outboxId: string | null = null,
+  ): Promise<OutboxItem[]> {
+    const due = Array.from(this.outbox.values())
+      .filter((ob) => {
+        if (outboxId && ob.id !== outboxId) return false;
+        if (ob.attemptCount >= ob.maxAttempts) return false;
+        if (ob.status === "pending" && ob.nextAttemptAt <= this.nowMs) return true;
+        if (
+          ob.status === "dispatching" &&
+          ob.leaseExpiresAt !== null &&
+          ob.leaseExpiresAt <= this.nowMs
+        ) {
+          return true;
+        }
+        return false;
+      })
+      .sort((a, b) => a.nextAttemptAt - b.nextAttemptAt)
+      .slice(0, limit);
+
+    return due.map((ob) => {
+      const token = crypto.randomUUID();
+      ob.status = "dispatching";
+      ob.claimToken = token;
+      ob.leaseExpiresAt = this.nowMs + leaseSeconds * 1000;
+      ob.attemptCount += 1;
+      return {
+        outboxId: ob.id,
+        conversationId: ob.conversationId,
+        inboundMessageId: ob.inboundMessageId,
+        recipientPhoneE164: ob.recipientPhoneE164,
+        textBody: ob.textBody,
+        claimToken: token,
+        attemptCount: ob.attemptCount,
+        maxAttempts: ob.maxAttempts,
+      };
+    });
+  }
+
+  async completeOutboxSent(
+    outboxId: string,
+    claimToken: string,
+    providerMessageId: string,
+  ): Promise<CompleteOutboxSentResult> {
+    const ob = this.outbox.get(outboxId);
+    if (!ob || ob.claimToken !== claimToken || ob.status !== "dispatching") {
+      return { completed: false, finalDeliveryStatus: null };
+    }
+
+    let finalStatus: DeliveryStatus = "sent";
+    let statusTs: string | null = new Date(this.nowMs).toISOString();
+    const pending = this.pendingStatuses.get(providerMessageId);
+    if (pending) {
+      if (isValidDeliveryStatusTransition("sent", pending.deliveryStatus)) {
+        finalStatus = pending.deliveryStatus;
+        statusTs = pending.statusTimestamp ?? statusTs;
+      }
+      this.pendingStatuses.delete(providerMessageId);
+    }
+
+    if (!this.messages.has(providerMessageId)) {
+      this.messages.set(providerMessageId, {
+        id: crypto.randomUUID(),
+        conversationId: ob.conversationId,
+        providerMessageId,
+        direction: "outbound",
+        messageType: "text",
+        textBody: ob.textBody,
+        processingStatus: "processed",
+        claimToken: null,
+        leaseExpiresAt: null,
+        processingAttempts: 1,
+        deliveryStatus: finalStatus,
+        deliveryStatusUpdatedAt: statusTs,
+        lastError: null,
+      });
+    }
+
+    ob.status = "sent";
+    ob.providerMessageId = providerMessageId;
+    ob.sentAt = this.nowMs;
+    ob.leaseExpiresAt = null;
+    ob.lastError = null;
+
+    const conv = Array.from(this.conversations.values()).find(
+      (c) => c.id === ob.conversationId,
+    );
+    if (conv) {
+      conv.lastOutboundAt = Math.max(conv.lastOutboundAt ?? -Infinity, this.nowMs);
+    }
+
+    return { completed: true, finalDeliveryStatus: finalStatus };
+  }
+
+  async recordOutboxFailure(
+    outboxId: string,
+    claimToken: string,
+    errorCode: string,
+    retryable: boolean,
+    baseBackoffSeconds = 30,
+  ): Promise<OutboxFailureResult> {
+    const ob = this.outbox.get(outboxId);
+    if (!ob || ob.claimToken !== claimToken || ob.status !== "dispatching") {
+      return { updated: false, nextStatus: null, nextAttemptAt: null };
+    }
+
+    if (!retryable || ob.attemptCount >= ob.maxAttempts) {
+      ob.status = "failed";
+      ob.leaseExpiresAt = null;
+      ob.lastError = errorCode.slice(0, 200);
+      return {
+        updated: true,
+        nextStatus: "failed",
+        nextAttemptAt: new Date(ob.nextAttemptAt).toISOString(),
+      };
+    }
+
+    const delaySeconds = calculateBackoffSeconds(ob.attemptCount, baseBackoffSeconds);
+    ob.status = "pending";
+    ob.nextAttemptAt = this.nowMs + delaySeconds * 1000;
+    ob.leaseExpiresAt = null;
+    ob.lastError = errorCode.slice(0, 200);
+    return {
+      updated: true,
+      nextStatus: "pending",
+      nextAttemptAt: new Date(ob.nextAttemptAt).toISOString(),
+    };
+  }
+
+  async applyDeliveryStatus(
+    providerMessageId: string,
+    status: DeliveryStatus,
+    statusTimestamp: string | null,
+  ): Promise<string> {
+    const msg = this.messages.get(providerMessageId);
+    if (msg && msg.direction === "outbound") {
+      if (msg.deliveryStatus === status) return "unchanged";
+      if (!isValidDeliveryStatusTransition(msg.deliveryStatus, status)) {
+        return "ignored_regression";
+      }
+      msg.deliveryStatus = status;
+      msg.deliveryStatusUpdatedAt = statusTimestamp ?? new Date(this.nowMs).toISOString();
+      return "updated";
+    }
+
+    const existing = this.pendingStatuses.get(providerMessageId);
+    if (
+      !existing ||
+      isValidDeliveryStatusTransition(existing.deliveryStatus, status)
+    ) {
+      this.pendingStatuses.set(providerMessageId, {
+        providerMessageId,
+        deliveryStatus: status,
+        statusTimestamp: statusTimestamp ?? new Date(this.nowMs).toISOString(),
+      });
+    }
+    return "buffered_pending";
+  }
+}
+
+class RecordingSender implements WhatsAppGraphSender {
+  sent: Array<{ to: string; body: string }> = [];
+  private counter = 0;
+  responder?: (to: string, body: string, callIndex: number) => Promise<SendTextResult>;
+
+  async sendText(to: string, body: string): Promise<SendTextResult> {
+    const index = this.sent.length;
+    this.sent.push({ to, body });
+    if (this.responder) return await this.responder(to, body, index);
+    this.counter += 1;
+    return { ok: true, providerMessageId: `wamid.out.${this.counter}` };
+  }
+}
+
+function makeHarness(overrides: {
+  store?: InMemoryWhatsAppStore;
+  sender?: RecordingSender;
+  config?: Record<string, unknown>;
+} = {}) {
+  const store = overrides.store ?? new InMemoryWhatsAppStore();
+  const sender = overrides.sender ?? new RecordingSender();
+  const handler = createWebhookHandler({
+    getConfig: () => ({
+      verifyToken: TEST_VERIFY_TOKEN,
+      metaAppSecret: TEST_SECRET,
+      expectedPhoneNumberId: TEST_PHONE_ID,
+      ...overrides.config,
+    }),
+    getStore: () => store,
+    getSender: () => sender,
+  });
+  return { store, sender, handler };
+}
+
+function assert(condition: boolean, message: string) {
+  if (!condition) throw new Error(message);
+}
+
+Deno.test("GET verification validates token with constant-time check and missing secret handling", async () => {
+  const { handler } = makeHarness();
+
+  const okRes = await handler(
+    new Request(`${TEST_WEBHOOK_URL}?hub.mode=subscribe&hub.verify_token=${TEST_VERIFY_TOKEN}&hub.challenge=abc123`),
+  );
+  assert(okRes.status === 200, `Expected 200, got ${okRes.status}`);
+  assert(await okRes.text() === "abc123", "Expected echoed challenge");
+  assert(okRes.headers.get("x-content-type-options") === "nosniff", "Missing nosniff header");
+
+  const badRes = await handler(
+    new Request(`${TEST_WEBHOOK_URL}?hub.mode=subscribe&hub.verify_token=wrong&hub.challenge=abc123`),
+  );
+  assert(badRes.status === 403, `Expected 403, got ${badRes.status}`);
+
+  const missingTokenHarness = makeHarness({ config: { verifyToken: undefined } });
+  const missingRes = await missingTokenHarness.handler(
+    new Request(`${TEST_WEBHOOK_URL}?hub.mode=subscribe&hub.verify_token=any&hub.challenge=abc123`),
+  );
+  assert(missingRes.status === 500, `Expected 500 when verify token missing, got ${missingRes.status}`);
+});
+
+Deno.test("duplicate inbound messages produce exactly one outbox row and one outbound send", async () => {
+  const { store, sender, handler } = makeHarness();
+  const payload = makeMessagePayload({
+    id: "wamid.in.dup.1",
+    from: "919876543210",
+    type: "text",
+    text: { body: "Hi" },
+  });
+
+  const res1 = await handler(await signedPost(payload));
+  const res2 = await handler(await signedPost(payload));
+  const res3 = await handler(await signedPost(payload));
+
+  assert(res1.status === 200 && res2.status === 200 && res3.status === 200, "Expected 200 responses");
+  assert(store.listOutbox().length === 1, `Expected 1 outbox row, got ${store.listOutbox().length}`);
+  assert(sender.sent.length === 1, `Expected 1 outbound send, got ${sender.sent.length}`);
+  assert(store.getConversationByPhone("+919876543210")?.lastOutboundAt !== null, "last_outbound_at not updated");
+});
+
+Deno.test("concurrent inbound deliveries do not process the same message twice", async () => {
+  const { store, sender, handler } = makeHarness();
+  const payload = makeMessagePayload({
+    id: "wamid.in.conc.1",
+    from: "919876543210",
+    type: "text",
+    text: { body: "Hello" },
+  });
+
+  const requests = await Promise.all(
+    Array.from({ length: 5 }, () => signedPost(payload)),
+  );
+  const responses = await Promise.all(requests.map((req) => handler(req)));
+
+  for (const res of responses) {
+    assert(res.status === 200, `Expected 200 for concurrent delivery, got ${res.status}`);
+  }
+  assert(store.listOutbox().length === 1, `Expected 1 outbox row under concurrency, got ${store.listOutbox().length}`);
+  assert(sender.sent.length === 1, `Expected 1 outbound send under concurrency, got ${sender.sent.length}`);
+
+  // Also confirm expired in-flight lease can be recovered when no outbox row exists.
+  const stuckClaim = await store.claimInboundMessage({
+    phoneE164: "+919876543211",
+    providerMessageId: "wamid.in.stale.1",
+    messageType: "text",
+    textBody: "Hi",
+    leaseSeconds: 60,
+    maxAttempts: 5,
+  });
+  assert(stuckClaim.claimed && stuckClaim.processingAttempts === 1, "Initial claim failed");
+
+  const activeContest = await store.claimInboundMessage({
+    phoneE164: "+919876543211",
+    providerMessageId: "wamid.in.stale.1",
+    messageType: "text",
+    textBody: "Hi",
+    leaseSeconds: 60,
+    maxAttempts: 5,
+  });
+  assert(!activeContest.claimed && activeContest.claimOutcome === "in_flight", "Active lease should block reclaim");
+
+  store.advanceSeconds(61);
+  const reclaimed = await store.claimInboundMessage({
+    phoneE164: "+919876543211",
+    providerMessageId: "wamid.in.stale.1",
+    messageType: "text",
+    textBody: "Hi",
+    leaseSeconds: 60,
+    maxAttempts: 5,
+  });
+  assert(reclaimed.claimed && reclaimed.claimOutcome === "reclaimed" && reclaimed.processingAttempts === 2, "Expired lease should reclaim");
+});
+
+Deno.test("outbox retries with exponential backoff and updates last_outbound_at on eventual success", async () => {
+  const store = new InMemoryWhatsAppStore();
+  const sender = new RecordingSender();
+  sender.responder = async (_to, _body, idx) => {
+    if (idx < 2) return { ok: false, retryable: true, errorCode: "graph_http_503" };
+    return { ok: true, providerMessageId: "wamid.out.retry.ok" };
+  };
+  const { handler } = makeHarness({ store, sender, config: { maxAttempts: 3, baseBackoffSeconds: 30 } });
+
+  const res = await handler(
+    await signedPost(
+      makeMessagePayload({
+        id: "wamid.in.retry.1",
+        from: "919876543210",
+        type: "text",
+        text: { body: "Hi" },
+      }),
+    ),
+  );
+  // Inbound is durably persisted; outbound failure must NOT trigger a 500 to Meta.
+  assert(res.status === 200, `Expected 200 even when Meta send fails transiently, got ${res.status}`);
+
+  const ob1 = store.listOutbox()[0];
+  assert(ob1.status === "pending", `Expected pending after attempt 1, got ${ob1.status}`);
+  assert(ob1.attemptCount === 1, `Expected attemptCount=1, got ${ob1.attemptCount}`);
+  assert(ob1.nextAttemptAt === store.nowMs + 30_000, "Expected 30s backoff after attempt 1");
+  assert(store.getConversationByPhone("+919876543210")?.lastOutboundAt === null, "last_outbound_at should stay null before send succeeds");
+
+  // Not yet due: should not dispatch early.
+  const early = await dispatchOutboxBatch(store, sender, { baseBackoffSeconds: 30 });
+  assert(early.claimed === 0, "Should not claim before backoff expires");
+
+  // Advance 30s -> attempt 2 fails -> 60s backoff.
+  store.advanceSeconds(30);
+  const retry2 = await dispatchOutboxBatch(store, sender, { baseBackoffSeconds: 30 });
+  assert(retry2.retried === 1, "Expected retry2 to reschedule");
+  const ob2 = store.listOutbox()[0];
+  assert(ob2.attemptCount === 2 && ob2.nextAttemptAt === store.nowMs + 60_000, "Expected 60s backoff after attempt 2");
+
+  // Advance 60s -> attempt 3 succeeds -> last_outbound_at set.
+  store.advanceSeconds(60);
+  const retry3 = await dispatchOutboxBatch(store, sender, { baseBackoffSeconds: 30 });
+  assert(retry3.sent === 1, "Expected retry3 to succeed");
+  const ob3 = store.listOutbox()[0];
+  assert(ob3.status === "sent" && ob3.providerMessageId === "wamid.out.retry.ok", "Outbox row not marked sent");
+  assert(store.getConversationByPhone("+919876543210")?.lastOutboundAt === store.nowMs, "last_outbound_at not updated on retry success");
+});
+
+Deno.test("failed outbound sends stop immediately on non-retryable 400 and handle Graph timeouts", async () => {
+  const store = new InMemoryWhatsAppStore();
+  const sender = new RecordingSender();
+  sender.responder = async () => ({ ok: false, retryable: false, errorCode: "graph_http_400" });
+  const { handler } = makeHarness({ store, sender, config: { maxAttempts: 5 } });
+
+  const res = await handler(
+    await signedPost(
+      makeMessagePayload({
+        id: "wamid.in.fail.400",
+        from: "919876543210",
+        type: "text",
+        text: { body: "Hi" },
+      }),
+    ),
+  );
+  assert(res.status === 200, "Expected 200 after durable non-retryable failure");
+  const ob = store.listOutbox()[0];
+  assert(ob.status === "failed" && ob.attemptCount === 1 && ob.lastError === "graph_http_400", "Expected immediate terminal failure for 400");
+
+  // Test Graph sender timeout classification via injected fetchImpl.
+  const timeoutSender = createWhatsAppGraphSender({
+    graphApiVersion: "v21.0",
+    phoneNumberId: TEST_PHONE_ID,
+    accessToken: "dummy-token-not-real",
+    timeoutMs: 100,
+    fetchImpl: () => {
+      const err = new Error("timed out");
+      err.name = "TimeoutError";
+      return Promise.reject(err);
+    },
+  });
+  const timeoutRes = await timeoutSender.sendText("+919876543210", "hello");
+  assert(!timeoutRes.ok && timeoutRes.retryable && timeoutRes.errorCode === "graph_timeout", "Expected retryable graph_timeout");
+});
+
+Deno.test("webhook rejects invalid signatures, missing META_APP_SECRET, oversized bodies, and invalid payloads", async () => {
+  const { store, sender, handler } = makeHarness({ config: { maxBodyBytes: 512 } });
+  const validPayload = makeMessagePayload({
+    id: "wamid.in.sec.1",
+    from: "919876543210",
+    type: "text",
+    text: { body: "வணக்கம்" },
+  });
+
+  // Missing signature -> 401.
+  const noSig = await handler(await signedPost(validPayload, { signatureHeader: null }));
+  assert(noSig.status === 401, `Expected 401 for missing signature, got ${noSig.status}`);
+
+  // Wrong signature -> 401.
+  const badSig = await handler(await signedPost(validPayload, { signatureHeader: "sha256=" + "0".repeat(64) }));
+  assert(badSig.status === 401, `Expected 401 for bad signature, got ${badSig.status}`);
+
+  // Missing META_APP_SECRET -> 500 without leaking secrets.
+  const noSecretHarness = makeHarness({ config: { metaAppSecret: undefined } });
+  const noSecretRes = await noSecretHarness.handler(await signedPost(validPayload));
+  assert(noSecretRes.status === 500, `Expected 500 when META_APP_SECRET missing, got ${noSecretRes.status}`);
+
+  // Oversized body -> 413.
+  const hugePayload = makeMessagePayload({
+    id: "wamid.in.huge.1",
+    from: "919876543210",
+    type: "text",
+    text: { body: "x".repeat(800) },
+  });
+  const tooLarge = await handler(await signedPost(hugePayload));
+  assert(tooLarge.status === 413, `Expected 413 for oversized payload, got ${tooLarge.status}`);
+
+  // Invalid JSON -> 400.
+  const invalidJson = await handler(await signedPost("{not-json"));
+  assert(invalidJson.status === 400, `Expected 400 for invalid JSON, got ${invalidJson.status}`);
+
+  // Wrong payload.object -> 400.
+  const badObject = await handler(await signedPost(makeMessagePayload({ id: "1" }, { object: "page" })));
+  assert(badObject.status === 400, `Expected 400 for wrong object, got ${badObject.status}`);
+
+  // Non-messages field, missing phone_number_id, mismatched phone_number_id, invalid E.164 -> ignored (200, 0 sends).
+  const badField = await handler(await signedPost(makeMessagePayload({ id: "wamid.1", from: "919876543210", type: "text", text: { body: "hi" } }, { field: "account_alerts" })));
+  const missingPhone = await handler(await signedPost(makeMessagePayload({ id: "wamid.2", from: "919876543210", type: "text", text: { body: "hi" } }, { phoneNumberId: undefined })));
+  const wrongPhone = await handler(await signedPost(makeMessagePayload({ id: "wamid.3", from: "919876543210", type: "text", text: { body: "hi" } }, { phoneNumberId: "999999999999999" })));
+  const badSender = await handler(await signedPost(makeMessagePayload({ id: "wamid.4", from: "0123", type: "text", text: { body: "hi" } })));
+
+  assert(
+    badField.status === 200 && missingPhone.status === 200 && wrongPhone.status === 200 && badSender.status === 200,
+    "Ignored events should still return 200",
+  );
+  assert(store.listOutbox().length === 0 && sender.sent.length === 0, "Invalid/unexpected events must not enqueue or send");
+});
+
+Deno.test("out-of-order and early delivery statuses are validated, buffered, and never regress", async () => {
+  const store = new InMemoryWhatsAppStore();
+  const sender = new RecordingSender();
+  const { handler } = makeHarness({ store, sender });
+
+  // 1. Early status arrives BEFORE outbound row exists.
+  const earlyRes = await handler(
+    await signedPost(makeStatusPayload([
+      { id: "wamid.out.early.1", status: "delivered", timestamp: "1798372800" },
+      { id: "wamid.out.early.1", status: "deleted", timestamp: "1798372801" },
+      { id: "wamid.out.early.1", status: "sent", timestamp: "1798372799" },
+    ])),
+  );
+  assert(earlyRes.status === 200, "Early status webhook should return 200");
+
+  // Send outbound message matching early status ID; completion reconciles to 'delivered'.
+  sender.responder = async () => ({ ok: true, providerMessageId: "wamid.out.early.1" });
+  await handler(
+    await signedPost(makeMessagePayload({
+      id: "wamid.in.early.1",
+      from: "919876543210",
+      type: "text",
+      text: { body: "Hi" },
+    })),
+  );
+  assert(
+    store.getMessageByProviderId("wamid.out.early.1")?.deliveryStatus === "delivered",
+    "Expected buffered 'delivered' status to reconcile on outbound persist",
+  );
+
+  // 2. Regression delivered -> sent and delivered -> failed must be ignored.
+  await handler(
+    await signedPost(makeStatusPayload([
+      { id: "wamid.out.early.1", status: "sent", timestamp: "1798372802" },
+      { id: "wamid.out.early.1", status: "failed", timestamp: "1798372803" },
+    ])),
+  );
+  assert(
+    store.getMessageByProviderId("wamid.out.early.1")?.deliveryStatus === "delivered",
+    "delivered must not regress to sent or failed",
+  );
+
+  // 3. Valid advance delivered -> read, then block read -> delivered.
+  await handler(
+    await signedPost(makeStatusPayload([
+      { id: "wamid.out.early.1", status: "read", timestamp: "1798372804" },
+      { id: "wamid.out.early.1", status: "delivered", timestamp: "1798372805" },
+    ])),
+  );
+  assert(
+    store.getMessageByProviderId("wamid.out.early.1")?.deliveryStatus === "read",
+    "read must not regress to delivered",
+  );
+
+  // 4. Valid sent -> failed transition (no early status).
+  sender.responder = async () => ({ ok: true, providerMessageId: "wamid.out.sentfail.1" });
+  await handler(
+    await signedPost(makeMessagePayload({
+      id: "wamid.in.sentfail.1",
+      from: "919876543212",
+      type: "text",
+      text: { body: "Hi" },
+    })),
+  );
+  await handler(
+    await signedPost(makeStatusPayload([
+      { id: "wamid.out.sentfail.1", status: "failed", timestamp: "1798372810" },
+    ])),
+  );
+  assert(
+    store.getMessageByProviderId("wamid.out.sentfail.1")?.deliveryStatus === "failed",
+    "sent -> failed transition should be allowed",
+  );
+});
+
+Deno.test("complete English and Tamil Phase 1 conversation flows are preserved", async () => {
+  const { store, sender, handler } = makeHarness();
+
+  // English user flow.
+  const enPhone = "919876500001";
+  const enSteps = [
+    { id: "en.1", type: "text", text: { body: "Hello" }, expected: languagePrompt() },
+    { id: "en.2", type: "text", text: { body: "1" }, expected: mainMenu("en") },
+    { id: "en.3", type: "text", text: { body: "2" }, expected: phaseOneOptionReply("en", "2") },
+    { id: "en.4", type: "text", text: { body: "MENU" }, expected: mainMenu("en") },
+    { id: "en.5", type: "text", text: { body: "unknown text" }, expected: fallbackReply("en") },
+    { id: "en.6", type: "image", expected: unsupportedMessageReply("en") },
+  ];
+
+  for (const step of enSteps) {
+    const res = await handler(await signedPost(makeMessagePayload({ ...step, from: enPhone })));
+    assert(res.status === 200, `Expected 200 for ${step.id}`);
+    const lastSent = sender.sent[sender.sent.length - 1];
+    assert(lastSent.body === step.expected, `EN mismatch at ${step.id}`);
+  }
+  assert(store.getConversationByPhone(`+${enPhone}`)?.preferredLanguage === "en", "Expected EN preference saved");
+
+  // Tamil user flow.
+  const taPhone = "919876500002";
+  const taSteps = [
+    { id: "ta.1", type: "text", text: { body: "Vanakkam" }, expected: languagePrompt() },
+    { id: "ta.2", type: "text", text: { body: "தமிழ்" }, expected: mainMenu("ta") },
+    { id: "ta.3", type: "text", text: { body: "1" }, expected: phaseOneOptionReply("ta", "1") },
+    { id: "ta.4", type: "text", text: { body: "வணக்கம்" }, expected: mainMenu("ta") },
+    { id: "ta.5", type: "text", text: { body: "புரியவில்லை" }, expected: fallbackReply("ta") },
+    { id: "ta.6", type: "audio", expected: unsupportedMessageReply("ta") },
+  ];
+
+  for (const step of taSteps) {
+    const res = await handler(await signedPost(makeMessagePayload({ ...step, from: taPhone })));
+    assert(res.status === 200, `Expected 200 for ${step.id}`);
+    const lastSent = sender.sent[sender.sent.length - 1];
+    assert(lastSent.body === step.expected, `TA mismatch at ${step.id}`);
+  }
+  assert(store.getConversationByPhone(`+${taPhone}`)?.preferredLanguage === "ta", "Expected TA preference saved");
+});

@@ -33,11 +33,17 @@ Menu choices 1–5 are visible in Phase 1, but each clearly explains that its wo
 
 ## Files
 
+- `deno.json`: workspace entry so `deno test` resolves the Edge Function's Deno compiler config instead of the root React `tsconfig.json`.
 - `supabase/config.toml`: disables Supabase JWT verification only for this external webhook. The function verifies Meta's HMAC signature itself.
-- `supabase/functions/whatsapp-webhook/index.ts`: webhook handler, persistence, Graph API text replies, language selection and menu.
-- `supabase/functions/whatsapp-webhook/helpers.ts`: language, validation, copy and signature helpers.
+- `supabase/functions/whatsapp-webhook/deno.json`: strict Deno compiler options and pinned `@supabase/supabase-js` import map.
+- `supabase/functions/whatsapp-webhook/index.ts`: thin Edge Function entrypoint wiring Supabase client, Graph API sender, and handler.
+- `supabase/functions/whatsapp-webhook/handler.ts`: hardened GET/POST webhook handler (size limit, raw-byte HMAC, payload/field/phone validation, atomic claim + outbox enqueue, best-effort immediate dispatch).
+- `supabase/functions/whatsapp-webhook/store.ts`: Postgres RPC store adapter and Meta Graph API sender with `AbortSignal.timeout` and retryable-error classification.
+- `supabase/functions/whatsapp-webhook/helpers.ts`: language, validation, copy, delivery-status transition, constant-time comparison, and raw-byte HMAC helpers.
 - `supabase/functions/whatsapp-webhook/helpers_test.ts`: unit tests for helper behavior.
-- `supabase/migrations/20261227000000_whatsapp_chatbot_phase1.sql`: private conversation/message tables.
+- `supabase/functions/whatsapp-webhook/handler_test.ts`: handler and in-memory transactional tests covering deduplication, concurrency, retries, failures, security, status ordering, and EN/TA flows.
+- `supabase/migrations/20261227000000_whatsapp_chatbot_phase1.sql`: initial private conversation/message tables (already applied).
+- `supabase/migrations/20261227010000_whatsapp_chatbot_phase1_hardening.sql`: additive hardening migration adding lease columns, `whatsapp_outbox`, `whatsapp_pending_delivery_statuses`, and transaction-safe `SECURITY INVOKER` RPCs.
 - `supabase/functions/.gitignore`: prevents local Edge Function secrets from being committed.
 
 ## Required Edge Function secrets
@@ -92,8 +98,9 @@ The webhook's `verify_jwt = false` setting is required because Meta does not sen
 ## Operational notes and known limitations
 
 - Phase 1 stores message text to support conversation continuity and troubleshooting. Restrict dashboard access and define a retention policy before public launch.
-- The webhook processes messages synchronously. A durable outbox/queue and retry worker should be added before high-volume use.
-- A crash after WhatsApp accepts an outbound message but before the database marks the inbound message processed can cause a duplicate reply on Meta retry. This is an at-least-once delivery edge case; Phase 2/production hardening should introduce an outbound outbox and atomic processing claims.
+- Hardened webhook processing uses an atomic PostgreSQL inbound claim (`claim_whatsapp_inbound_message`) with leases and a durable transactional outbox (`whatsapp_outbox` with `UNIQUE (inbound_message_id)`). Outbound delivery is **at-least-once**, not exactly-once:
+  - A crash, network drop, or DB failure after Meta accepts `POST /messages` and before `complete_whatsapp_outbox_sent` commits leaves the outbox row in `dispatching` with an expiring lease; when reclaimed and retried, a duplicate outbound WhatsApp message can be sent.
+  - Due retry rows in `whatsapp_outbox` are drained opportunistically during subsequent webhook invocations until a dedicated scheduled worker (e.g., `pg_cron` or queue consumer) is added.
 - Tamil message copy should be reviewed by a fluent Tamil speaker before public launch.
 - Configure Meta's allowed test recipients and production business verification as required by Meta.
 - Do not send unsolicited follow-up messages. Outside the customer-service window, use approved message templates and comply with Meta's current messaging policies.

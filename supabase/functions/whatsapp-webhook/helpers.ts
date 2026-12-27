@@ -1,5 +1,22 @@
 export type Locale = "en" | "ta";
 
+export type DeliveryStatus = "sent" | "delivered" | "read" | "failed";
+
+export const ALLOWED_DELIVERY_STATUSES: readonly DeliveryStatus[] = [
+  "sent",
+  "delivered",
+  "read",
+  "failed",
+];
+
+const DELIVERY_STATUS_SET = new Set<string>(ALLOWED_DELIVERY_STATUSES);
+
+export type ConversationChanges = {
+  preferred_language?: Locale;
+  current_step?: string;
+  status?: "active";
+};
+
 export function normalizeCommand(value: string): string {
   return value.trim().toLocaleLowerCase().replace(/\s+/g, " ");
 }
@@ -90,6 +107,111 @@ export function fallbackReply(locale: Locale): string {
     : "I couldn't understand that message. Please reply MENU and choose an option.";
 }
 
+export function computePhaseOneReply(
+  preferredLanguage: Locale | null,
+  messageType: string | undefined,
+  textBody: string | undefined,
+): { reply: string; conversationChanges: ConversationChanges } {
+  const isText = messageType === "text" && typeof textBody === "string";
+  const incomingText = isText ? textBody.trim() : "";
+  const normalized = normalizeCommand(incomingText);
+
+  if (!isText) {
+    return {
+      reply: unsupportedMessageReply(preferredLanguage ?? "en"),
+      conversationChanges: {},
+    };
+  }
+
+  if (!preferredLanguage) {
+    const selectedLocale = parseLanguageChoice(incomingText);
+    if (!selectedLocale) {
+      return {
+        reply: languagePrompt(),
+        conversationChanges: { current_step: "choose_language" },
+      };
+    }
+
+    return {
+      reply: mainMenu(selectedLocale),
+      conversationChanges: {
+        preferred_language: selectedLocale,
+        current_step: "main_menu",
+        status: "active",
+      },
+    };
+  }
+
+  if (
+    ["menu", "start", "0", "hi", "hello", "vanakkam", "வணக்கம்"].includes(normalized)
+  ) {
+    return {
+      reply: mainMenu(preferredLanguage),
+      conversationChanges: {
+        current_step: "main_menu",
+        status: "active",
+      },
+    };
+  }
+
+  if (/^[1-5]$/.test(normalized)) {
+    return {
+      reply: phaseOneOptionReply(preferredLanguage, normalized),
+      conversationChanges: {
+        current_step: "main_menu",
+        status: "active",
+      },
+    };
+  }
+
+  return {
+    reply: fallbackReply(preferredLanguage),
+    conversationChanges: {},
+  };
+}
+
+export function isAllowedDeliveryStatus(value: unknown): value is DeliveryStatus {
+  return typeof value === "string" && DELIVERY_STATUS_SET.has(value);
+}
+
+export function isValidDeliveryStatusTransition(
+  current: DeliveryStatus | null,
+  next: DeliveryStatus,
+): boolean {
+  if (!isAllowedDeliveryStatus(next)) return false;
+  if (current === null) return true;
+  if (current === "sent") {
+    return next === "delivered" || next === "read" || next === "failed";
+  }
+  if (current === "delivered") {
+    return next === "read";
+  }
+  return false;
+}
+
+export function isRetryableGraphStatus(status: number): boolean {
+  return status === 408 || status === 429 || (status >= 500 && status <= 599);
+}
+
+export function calculateBackoffSeconds(
+  attemptCount: number,
+  baseSeconds = 30,
+  maxSeconds = 3600,
+): number {
+  const safeBase = Math.max(1, Math.min(300, Math.floor(baseSeconds)));
+  const exponent = Math.min(10, Math.max(0, Math.floor(attemptCount) - 1));
+  return Math.min(maxSeconds, safeBase * (2 ** exponent));
+}
+
+export function parseMetaTimestamp(raw: string | number | undefined): string | null {
+  if (raw === undefined || raw === null) return null;
+  const numeric = typeof raw === "number" ? raw : Number(raw);
+  if (!Number.isFinite(numeric) || numeric <= 0) return null;
+  // Meta sends Unix timestamps in seconds.
+  const date = new Date(numeric * 1000);
+  return Number.isNaN(date.getTime()) ? null : date.toISOString();
+}
+
 export function bytesToHex(bytes: Uint8Array): string {
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
@@ -103,8 +225,26 @@ export function constantTimeEqual(left: string, right: string): boolean {
   return difference === 0;
 }
 
+async function sha256Hex(value: string): Promise<string> {
+  const encoded = new TextEncoder().encode(value);
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", encoded));
+  return bytesToHex(digest);
+}
+
+export async function constantTimeTokenEqual(
+  supplied: string | null,
+  expected: string,
+): Promise<boolean> {
+  if (!supplied || !expected) return false;
+  const [suppliedHash, expectedHash] = await Promise.all([
+    sha256Hex(supplied),
+    sha256Hex(expected),
+  ]);
+  return constantTimeEqual(suppliedHash, expectedHash);
+}
+
 export async function verifyMetaSignature(
-  rawBody: string,
+  rawBody: Uint8Array | string,
   headerValue: string | null,
   appSecret: string,
 ): Promise<boolean> {
@@ -112,6 +252,14 @@ export async function verifyMetaSignature(
 
   const suppliedDigest = headerValue.slice("sha256=".length).toLowerCase();
   if (!/^[a-f0-9]{64}$/.test(suppliedDigest)) return false;
+
+  const rawBytes = typeof rawBody === "string"
+    ? new TextEncoder().encode(rawBody)
+    : rawBody;
+  const bodyBuffer = rawBytes.buffer.slice(
+    rawBytes.byteOffset,
+    rawBytes.byteOffset + rawBytes.byteLength,
+  ) as ArrayBuffer;
 
   const key = await crypto.subtle.importKey(
     "raw",
@@ -121,7 +269,52 @@ export async function verifyMetaSignature(
     ["sign"],
   );
   const digest = new Uint8Array(
-    await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(rawBody)),
+    await crypto.subtle.sign("HMAC", key, bodyBuffer),
   );
   return constantTimeEqual(bytesToHex(digest), suppliedDigest);
+}
+
+export async function readRequestBodyWithLimit(
+  request: Request,
+  maxBytes: number,
+): Promise<{ ok: true; bytes: Uint8Array } | { ok: false; reason: "too_large" }> {
+  const contentLengthHeader = request.headers.get("content-length");
+  if (contentLengthHeader) {
+    const declaredLength = Number(contentLengthHeader);
+    if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
+      return { ok: false, reason: "too_large" };
+    }
+  }
+
+  if (!request.body) {
+    return { ok: true, bytes: new Uint8Array(0) };
+  }
+
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      totalBytes += value.byteLength;
+      if (totalBytes > maxBytes) {
+        await reader.cancel().catch(() => undefined);
+        return { ok: false, reason: "too_large" };
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  const combined = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    combined.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return { ok: true, bytes: combined };
 }
