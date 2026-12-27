@@ -203,17 +203,17 @@ const AlumniMeetAdmin: React.FC<AlumniMeetAdminProps> = ({ users }) => {
         </div>
       </div>
 
-      <div className="grid lg:grid-cols-[16rem_1fr] gap-4">
-        <div className="bg-primary text-white rounded-xl p-5">
-          <p className="font-medium">Total expected attendees</p>
-          <p className="text-5xl font-bold my-2">{stats.expectedAttendees}</p>
-          <p className="text-sm">Attending alumni + family members</p>
+      <div className="grid lg:grid-cols-[17rem_1fr] gap-4">
+        <div className="bg-gradient-to-br from-navy-900 to-navy-950 text-white rounded-2xl p-6 border border-navy-700/70 shadow-navy">
+          <p className="text-xs font-bold uppercase tracking-[0.12em] text-gold-light">Total expected attendees</p>
+          <p className="text-5xl font-extrabold font-heading my-2 tabular-nums text-white">{stats.expectedAttendees}</p>
+          <p className="text-xs text-slate-300">Attending alumni + family members</p>
         </div>
-        <dl className="grid grid-cols-2 sm:grid-cols-3 border border-gray-200 rounded-xl p-2">
+        <dl className="grid grid-cols-2 sm:grid-cols-3 bg-white border border-light-border rounded-2xl p-3 shadow-card">
           {summary.map(([label, value]) => (
             <div key={label} className="p-3">
-              <dt className="text-sm text-gray-600">{label}</dt>
-              <dd className="text-2xl font-bold">{value}</dd>
+              <dt className="text-xs font-medium text-light-text-muted">{label}</dt>
+              <dd className="text-2xl font-extrabold text-navy-900 tabular-nums mt-0.5">{value}</dd>
             </div>
           ))}
         </dl>
@@ -221,26 +221,26 @@ const AlumniMeetAdmin: React.FC<AlumniMeetAdminProps> = ({ users }) => {
 
       <EventSettings event={event} onSaved={setEvent} />
 
-      <section aria-labelledby="tshirt-summary" className="border border-gray-200 rounded-xl p-5">
-        <h4 id="tshirt-summary" className="font-bold">T-shirt sizes</h4>
-        <p className="text-sm text-gray-600 mb-3">One T-shirt per attending alumnus.</p>
-        <dl className="grid grid-cols-3 sm:grid-cols-7 gap-2">
+      <section aria-labelledby="tshirt-summary" className="bg-white border border-light-border rounded-2xl p-5 shadow-card">
+        <h4 id="tshirt-summary" className="font-bold text-navy-900 font-heading">T-shirt sizes</h4>
+        <p className="text-xs text-light-text-muted mb-3">One T-shirt per attending alumnus.</p>
+        <dl className="grid grid-cols-3 sm:grid-cols-7 gap-2.5">
           {TSHIRT_SIZES.map(size => (
-            <div key={size} className="bg-gray-50 rounded-lg p-3 text-center">
-              <dt className="text-sm text-gray-600">{size}</dt>
-              <dd className="text-2xl font-bold">{stats.tshirtSizes[size]}</dd>
+            <div key={size} className="bg-light-bg border border-light-border rounded-xl p-3 text-center">
+              <dt className="text-xs font-bold text-light-text-muted">{size}</dt>
+              <dd className="text-2xl font-extrabold text-navy-900 tabular-nums mt-0.5">{stats.tshirtSizes[size]}</dd>
             </div>
           ))}
-          <div className="bg-amber-50 rounded-lg p-3 text-center">
-            <dt className="text-sm text-amber-800">Not chosen</dt>
-            <dd className="text-2xl font-bold text-amber-900">{stats.tshirtMissing}</dd>
+          <div className="bg-warning-bg border border-warning-border rounded-xl p-3 text-center">
+            <dt className="text-xs font-bold text-warning-text">Not chosen</dt>
+            <dd className="text-2xl font-extrabold text-warning-text tabular-nums mt-0.5">{stats.tshirtMissing}</dd>
           </div>
         </dl>
       </section>
 
-      <div className="overflow-x-auto rounded-xl border border-gray-200">
+      <div className="overflow-x-auto rounded-2xl border border-light-border bg-white shadow-card">
         <table className="w-full text-left text-sm">
-          <thead className="bg-gray-50 text-gray-600">
+          <thead className="bg-light-bg text-light-text-muted text-xs uppercase tracking-wider">
             <tr>
               <th scope="col" className="px-5 py-3">Alumni</th>
               <th scope="col" className="px-5 py-3">Contact</th>

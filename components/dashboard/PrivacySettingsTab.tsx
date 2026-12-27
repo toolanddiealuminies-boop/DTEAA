@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { motion } from 'framer-motion';
-import { Shield, Save, Eye, EyeOff } from 'lucide-react';
+import { Shield, Save, Eye, EyeOff, Check } from 'lucide-react';
 import { supabase } from '../../lib/supabaseClient';
 import type { UserData, PrivacySettings } from '../../types';
 
@@ -20,7 +20,7 @@ const PrivacySettingsTab: React.FC<PrivacySettingsTabProps> = ({ userData, onUpd
   const [saved, setSaved] = useState(false);
 
   const handleToggle = (key: keyof PrivacySettings) => {
-    setPrivacy(prev => ({ ...prev, [key]: !prev[key] }));
+    setPrivacy((prev) => ({ ...prev, [key]: !prev[key] }));
     setSaved(false);
   };
 
@@ -75,86 +75,99 @@ const PrivacySettingsTab: React.FC<PrivacySettingsTabProps> = ({ userData, onUpd
 
   return (
     <motion.div
-      initial={{ opacity: 0, y: 20 }}
+      initial={{ opacity: 0, y: 16 }}
       animate={{ opacity: 1, y: 0 }}
-      className="space-y-6"
+      className="max-w-3xl mx-auto space-y-6"
     >
-      <div className="flex items-center gap-3">
-        <div className="w-10 h-10 rounded-full bg-primary/10 flex items-center justify-center">
-          <Shield className="w-5 h-5 text-primary" />
+      <div className="flex items-center gap-3.5">
+        <div className="w-11 h-11 rounded-2xl bg-accent-soft border border-accent/20 flex items-center justify-center shrink-0">
+          <Shield className="w-5 h-5 text-accent" />
         </div>
         <div>
-          <h1 className="text-2xl font-bold text-light-text-primary">Privacy Settings</h1>
+          <h1 className="text-2xl font-extrabold text-navy-900 font-heading">Privacy Settings</h1>
           <p className="text-sm text-light-text-secondary">
             Control what information is visible to other alumni in the directory
           </p>
         </div>
       </div>
 
-      <div className="bg-white rounded-xl border border-light-border overflow-hidden">
-        <div className="p-6 border-b border-light-border bg-gray-50">
-          <h3 className="font-semibold text-light-text-primary">Directory Visibility</h3>
-          <p className="text-sm text-light-text-secondary mt-1">
+      <div className="bg-white rounded-2xl border border-light-border shadow-card overflow-hidden">
+        <div className="px-6 py-4 border-b border-light-border bg-light-bg">
+          <h3 className="font-bold text-navy-900 text-sm font-heading">Directory Visibility</h3>
+          <p className="text-xs text-light-text-secondary mt-0.5">
             Your name, batch year, and profile photo are always visible in the directory.
           </p>
         </div>
 
         <div className="divide-y divide-light-border">
-          {toggleItems.map((item) => (
-            <div key={item.key} className="flex items-center justify-between p-6 hover:bg-gray-50 transition-colors">
-              <div className="flex-1 mr-4">
-                <div className="flex items-center gap-2">
-                  {privacy[item.key] ? (
-                    <Eye className="w-4 h-4 text-green-600" />
-                  ) : (
-                    <EyeOff className="w-4 h-4 text-gray-400" />
-                  )}
-                  <span className="font-medium text-light-text-primary">{item.label}</span>
-                </div>
-                <p className="text-sm text-light-text-secondary mt-1 ml-6">{item.description}</p>
-              </div>
-              <button
-                onClick={() => handleToggle(item.key)}
-                className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
-                  privacy[item.key] ? 'bg-primary' : 'bg-gray-300'
-                }`}
+          {toggleItems.map((item) => {
+            const visible = privacy[item.key];
+            return (
+              <div
+                key={item.key}
+                className="flex items-center justify-between gap-4 p-5 sm:p-6 hover:bg-light-bg/60 transition-colors"
               >
-                <span
-                  className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
-                    privacy[item.key] ? 'translate-x-6' : 'translate-x-1'
+                <div className="flex items-start gap-3.5 min-w-0">
+                  <div
+                    className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 border ${
+                      visible
+                        ? 'bg-success-bg border-success-border text-success'
+                        : 'bg-light-surface border-light-border text-light-text-muted'
+                    }`}
+                  >
+                    {visible ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
+                  </div>
+                  <div className="min-w-0">
+                    <p className="font-bold text-sm text-navy-900">{item.label}</p>
+                    <p className="text-xs sm:text-sm text-light-text-secondary mt-0.5">{item.description}</p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={visible}
+                  aria-label={`Toggle visibility for ${item.label}`}
+                  onClick={() => handleToggle(item.key)}
+                  className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 ${
+                    visible ? 'bg-navy-900' : 'bg-slate-300'
                   }`}
-                />
-              </button>
-            </div>
-          ))}
+                >
+                  <span
+                    className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                      visible ? 'translate-x-6' : 'translate-x-1'
+                    }`}
+                  />
+                </button>
+              </div>
+            );
+          })}
         </div>
       </div>
 
-      <div className="flex items-center justify-between">
-        <p className="text-xs text-light-text-secondary">
-          Changes will be reflected immediately in the alumni directory after saving.
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <p className="text-xs text-light-text-muted">
+          Changes take effect immediately in the alumni directory after saving.
         </p>
         <button
+          type="button"
           onClick={handleSave}
           disabled={saving}
-          className={`flex items-center gap-2 px-6 py-2.5 rounded-lg font-medium transition-all ${
+          className={`inline-flex items-center justify-center gap-2 px-6 py-2.5 rounded-xl font-semibold text-sm transition-all shadow-sm disabled:opacity-50 ${
             saved
-              ? 'bg-green-600 text-white'
-              : 'bg-primary text-white hover:bg-primary-hover'
-          } disabled:opacity-50`}
+              ? 'bg-success text-white'
+              : 'bg-navy-900 text-white hover:bg-navy-800 hover:shadow-navy'
+          }`}
         >
           {saving ? (
             'Saving...'
           ) : saved ? (
             <>
-              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
-              </svg>
-              Saved
+              <Check className="w-4 h-4" />
+              Saved Successfully
             </>
           ) : (
             <>
-              <Save className="w-4 h-4" />
+              <Save className="w-4 h-4 text-gold-light" />
               Save Settings
             </>
           )}

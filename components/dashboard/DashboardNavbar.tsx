@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Menu, X, LogOut, User, ChevronDown, Shield } from 'lucide-react';
+import { Menu, X, LogOut, User, ChevronDown, Home } from 'lucide-react';
 
 interface DashboardNavbarProps {
   userName: string;
@@ -25,10 +25,9 @@ const DashboardNavbar: React.FC<DashboardNavbarProps> = ({
   const dropdownRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    const handleScroll = () => {
-      setIsScrolled(window.scrollY > 50);
-    };
-    window.addEventListener('scroll', handleScroll);
+    const handleScroll = () => setIsScrolled(window.scrollY > 16);
+    handleScroll();
+    window.addEventListener('scroll', handleScroll, { passive: true });
     return () => window.removeEventListener('scroll', handleScroll);
   }, []);
 
@@ -51,106 +50,127 @@ const DashboardNavbar: React.FC<DashboardNavbarProps> = ({
   ];
 
   return (
-    <motion.nav
-      initial={{ y: -100 }}
-      animate={{ y: 0 }}
-      transition={{ duration: 0.5 }}
-      className={`fixed w-full z-50 transition-all duration-300 ${isScrolled
-        ? 'bg-light-card/95 backdrop-blur-md shadow-md py-3'
-        : 'bg-light-card py-4'
-        }`}
+    <motion.header
+      initial={{ y: -20, opacity: 0 }}
+      animate={{ y: 0, opacity: 1 }}
+      transition={{ duration: 0.35 }}
+      className={`fixed top-0 left-0 right-0 z-50 transition-all duration-300 ${
+        isScrolled
+          ? 'bg-white/95 backdrop-blur-md shadow-[0_4px_20px_-8px_rgba(11,31,58,0.12)] border-b border-light-border'
+          : 'bg-white/92 backdrop-blur-md border-b border-light-border'
+      }`}
     >
-      <div className="container mx-auto px-4 flex justify-between items-center">
-        {/* Logo */}
-        <div
-          className="flex items-center space-x-2 cursor-pointer"
+      <div className="h-[2px] w-full bg-gradient-to-r from-navy-900 via-gold to-navy-900" aria-hidden="true" />
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-[72px] flex justify-between items-center gap-4">
+        {/* Brand */}
+        <button
+          type="button"
           onClick={onHomeClick}
+          className="flex items-center gap-3 group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent rounded-xl p-1 -ml-1"
         >
           <img
             src="/dteaa_logo_light.png"
             alt="DTEAA Logo"
-            className="w-10 h-10 rounded-full object-cover mix-blend-multiply"
+            className="w-10 h-10 rounded-full object-cover ring-2 ring-gold/40 group-hover:ring-gold transition-all"
           />
-          <span className="text-xl font-bold text-light-text-primary whitespace-nowrap">
-            <span className="md:hidden">DTEAA</span>
-            <span className="hidden md:inline">DTEAA</span>
-          </span>
-        </div>
+          <div className="text-left">
+            <span className="block text-base sm:text-lg font-extrabold text-navy-900 font-heading leading-none">
+              DTEAA
+            </span>
+            <span className="hidden lg:block text-[10px] font-bold text-gold-dark uppercase tracking-[0.1em] mt-1">
+              Member Portal
+            </span>
+          </div>
+        </button>
 
-        {/* Desktop Navigation */}
-        <div className="hidden md:flex items-center space-x-1">
-          <button
-            onClick={onHomeClick}
-            className="px-4 py-2 rounded-lg text-sm font-medium text-light-text-secondary hover:bg-gray-100 hover:text-light-text-primary transition-all duration-200"
-          >
-            Home
-          </button>
-          {navLinks.map((link) => (
+        {/* Desktop Nav Tabs */}
+        <nav aria-label="Dashboard Navigation" className="hidden md:flex items-center gap-1 bg-light-surface p-1 rounded-xl border border-light-border/80">
+          {onHomeClick && (
             <button
-              key={link.tab}
-              onClick={() => onTabChange(link.tab)}
-              className={`px-4 py-2 rounded-lg text-sm font-medium transition-all duration-200 ${activeTab === link.tab
-                ? 'bg-primary/10 text-primary'
-                : 'text-light-text-secondary hover:bg-gray-100 hover:text-light-text-primary'
-                }`}
+              type="button"
+              onClick={onHomeClick}
+              className="px-3 py-2 rounded-lg text-sm font-medium text-light-text-secondary hover:text-navy-900 transition-colors flex items-center gap-1.5"
             >
-              {link.name}
+              <Home className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Home</span>
             </button>
-          ))}
-        </div>
+          )}
+          {navLinks.map((link) => {
+            const active = activeTab === link.tab;
+            return (
+              <button
+                key={link.tab}
+                type="button"
+                onClick={() => onTabChange(link.tab)}
+                className={`relative px-4 py-2 rounded-lg text-sm font-semibold transition-colors ${
+                  active ? 'text-white' : 'text-light-text-secondary hover:text-navy-900'
+                }`}
+              >
+                {active && (
+                  <motion.span
+                    layoutId="activeDashboardTab"
+                    transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                    className="absolute inset-0 rounded-lg bg-navy-900 shadow-sm"
+                  />
+                )}
+                <span className="relative z-10">{link.name}</span>
+              </button>
+            );
+          })}
+        </nav>
 
         {/* User Dropdown - Desktop */}
         <div className="hidden md:block relative" ref={dropdownRef}>
           <button
+            type="button"
             onClick={() => setIsDropdownOpen(!isDropdownOpen)}
-            className="flex items-center gap-2 p-2 rounded-lg hover:bg-gray-100 transition-colors"
+            className="flex items-center gap-2.5 pl-2 pr-3 py-1.5 rounded-full border border-light-border bg-white hover:bg-light-bg transition-colors"
           >
             {profilePhoto ? (
               <img
                 src={profilePhoto}
                 alt={userName}
-                className="w-8 h-8 rounded-full object-cover border border-gray-200"
+                className="w-8 h-8 rounded-full object-cover ring-2 ring-gold/40"
               />
             ) : (
-              <div className="w-8 h-8 rounded-full bg-primary/10 flex items-center justify-center">
-                <User className="w-4 h-4 text-primary" />
+              <div className="w-8 h-8 rounded-full bg-navy-900 text-gold-light flex items-center justify-center">
+                <User className="w-4 h-4" />
               </div>
             )}
-            <span className="text-sm font-medium text-light-text-primary max-w-[120px] truncate">
-              {userName}
-            </span>
+            <span className="text-sm font-semibold text-navy-900 max-w-[120px] truncate">{userName}</span>
             <ChevronDown
-              className={`w-4 h-4 text-light-text-secondary transition-transform ${isDropdownOpen ? 'rotate-180' : ''
-                }`}
+              className={`w-4 h-4 text-light-text-muted transition-transform ${isDropdownOpen ? 'rotate-180' : ''}`}
             />
           </button>
 
           <AnimatePresence>
             {isDropdownOpen && (
               <motion.div
-                initial={{ opacity: 0, y: -10 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -10 }}
+                initial={{ opacity: 0, y: -8, scale: 0.98 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: -8, scale: 0.98 }}
                 transition={{ duration: 0.15 }}
-                className="absolute right-0 mt-2 w-48 bg-white rounded-lg shadow-lg border border-gray-200 py-1 overflow-hidden"
+                className="absolute right-0 mt-2 w-48 bg-white rounded-xl shadow-card-hover border border-light-border py-1.5 overflow-hidden"
               >
                 <button
+                  type="button"
                   onClick={() => {
                     onTabChange('profile');
                     setIsDropdownOpen(false);
                   }}
-                  className="w-full px-4 py-2 text-left text-sm text-light-text-primary hover:bg-gray-50 flex items-center gap-2"
+                  className="w-full px-4 py-2.5 text-left text-sm font-medium text-navy-900 hover:bg-light-surface flex items-center gap-2.5"
                 >
-                  <User className="w-4 h-4" />
-                  Profile
+                  <User className="w-4 h-4 text-accent" />
+                  My Profile
                 </button>
-                <hr className="my-1 border-gray-100" />
+                <hr className="my-1 border-light-border" />
                 <button
+                  type="button"
                   onClick={() => {
                     onLogout();
                     setIsDropdownOpen(false);
                   }}
-                  className="w-full px-4 py-2 text-left text-sm text-red-600 hover:bg-red-50 flex items-center gap-2"
+                  className="w-full px-4 py-2.5 text-left text-sm font-semibold text-error-text hover:bg-error-bg flex items-center gap-2.5"
                 >
                   <LogOut className="w-4 h-4" />
                   Logout
@@ -160,24 +180,26 @@ const DashboardNavbar: React.FC<DashboardNavbarProps> = ({
           </AnimatePresence>
         </div>
 
-        {/* Mobile Menu Button */}
-        <div className="md:hidden flex items-center gap-2">
+        {/* Mobile Controls */}
+        <div className="md:hidden flex items-center gap-2.5">
           {profilePhoto ? (
             <img
               src={profilePhoto}
               alt={userName}
-              className="w-8 h-8 rounded-full object-cover border border-gray-200"
+              className="w-8 h-8 rounded-full object-cover ring-2 ring-gold/40"
             />
           ) : (
-            <div className="w-8 h-8 rounded-full bg-primary/10 flex items-center justify-center">
-              <User className="w-4 h-4 text-primary" />
+            <div className="w-8 h-8 rounded-full bg-navy-900 text-gold-light flex items-center justify-center">
+              <User className="w-4 h-4" />
             </div>
           )}
           <button
+            type="button"
             onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
-            className="p-2 text-light-text-primary"
+            aria-label={isMobileMenuOpen ? 'Close menu' : 'Open menu'}
+            className="p-2 rounded-xl border border-light-border text-navy-900 hover:bg-light-surface transition-colors"
           >
-            {isMobileMenuOpen ? <X size={24} /> : <Menu size={24} />}
+            {isMobileMenuOpen ? <X size={22} /> : <Menu size={22} />}
           </button>
         </div>
       </div>
@@ -189,44 +211,51 @@ const DashboardNavbar: React.FC<DashboardNavbarProps> = ({
             initial={{ opacity: 0, height: 0 }}
             animate={{ opacity: 1, height: 'auto' }}
             exit={{ opacity: 0, height: 0 }}
-            className="md:hidden bg-light-card border-t border-light-border"
+            className="md:hidden bg-white border-t border-light-border overflow-hidden shadow-xl"
           >
-            <div className="flex flex-col p-4 space-y-2">
-              <div className="px-4 py-2 text-sm text-light-text-secondary">
-                Signed in as <span className="font-medium text-light-text-primary">{userName}</span>
+            <div className="flex flex-col p-4 space-y-1.5">
+              <div className="px-3 py-1.5 text-xs text-light-text-muted">
+                Signed in as <span className="font-bold text-navy-900">{userName}</span>
               </div>
-              <hr className="border-gray-100" />
-              <button
-                onClick={() => {
-                  onHomeClick && onHomeClick();
-                  setIsMobileMenuOpen(false);
-                }}
-                className="w-full text-left px-4 py-3 rounded-lg text-sm font-medium text-light-text-primary hover:bg-gray-50 transition-all"
-              >
-                Home
-              </button>
+              <hr className="border-light-border my-1" />
+              {onHomeClick && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onHomeClick();
+                    setIsMobileMenuOpen(false);
+                  }}
+                  className="w-full text-left px-4 py-3 rounded-xl text-sm font-semibold text-navy-900 hover:bg-light-surface flex items-center gap-2"
+                >
+                  <Home className="w-4 h-4 text-accent" />
+                  Home
+                </button>
+              )}
               {navLinks.map((link) => (
                 <button
                   key={link.tab}
+                  type="button"
                   onClick={() => {
                     onTabChange(link.tab);
                     setIsMobileMenuOpen(false);
                   }}
-                  className={`w-full text-left px-4 py-3 rounded-lg text-sm font-medium transition-all ${activeTab === link.tab
-                    ? 'bg-primary/10 text-primary'
-                    : 'text-light-text-primary hover:bg-gray-50'
-                    }`}
+                  className={`w-full text-left px-4 py-3 rounded-xl text-sm font-semibold transition-all ${
+                    activeTab === link.tab
+                      ? 'bg-navy-900 text-white'
+                      : 'text-light-text-primary hover:bg-light-surface'
+                  }`}
                 >
                   {link.name}
                 </button>
               ))}
-              <hr className="border-gray-100" />
+              <hr className="border-light-border my-1" />
               <button
+                type="button"
                 onClick={() => {
                   setIsMobileMenuOpen(false);
                   onLogout();
                 }}
-                className="w-full py-3 rounded-lg border border-red-500 text-red-500 font-medium hover:bg-red-50 transition-all flex items-center justify-center gap-2"
+                className="w-full py-3 rounded-xl border border-error-border bg-error-bg text-error-text font-semibold text-sm flex items-center justify-center gap-2"
               >
                 <LogOut size={16} />
                 Logout
@@ -235,7 +264,7 @@ const DashboardNavbar: React.FC<DashboardNavbarProps> = ({
           </motion.div>
         )}
       </AnimatePresence>
-    </motion.nav>
+    </motion.header>
   );
 };
 

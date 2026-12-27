@@ -37,7 +37,7 @@ const Input: React.FC<React.InputHTMLAttributes<HTMLInputElement> & { label: str
             <input
                 id={id}
                 ref={inputRef}
-                className={`w-full px-3 py-2 text-light-text-primary dark:text-dark-text-primary bg-light-bg dark:bg-dark-bg border ${error ? 'border-red-500' : 'border-light-border dark:border-dark-border'} rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent transition-all duration-200 ${isDate && !props.value ? 'text-gray-400' : ''}`}
+                className={`w-full px-3.5 py-2.5 text-navy-900 bg-light-bg border ${error ? 'border-error' : 'border-light-border'} rounded-xl text-sm shadow-xs focus:bg-white focus:outline-none focus:ring-2 focus:ring-accent focus:border-transparent transition-all duration-200 ${isDate && !props.value ? 'text-gray-400' : ''}`}
                 {...props}
                 onFocus={handleDateFocus}
             />
@@ -53,7 +53,7 @@ const Select: React.FC<React.SelectHTMLAttributes<HTMLSelectElement> & { label: 
         </label>
         <select
             id={id}
-            className={`w-full px-3 py-2 text-light-text-primary dark:text-dark-text-primary bg-light-bg dark:bg-dark-bg border ${error ? 'border-red-500' : 'border-light-border dark:border-dark-border'} rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent transition-all duration-200`}
+            className={`w-full px-3.5 py-2.5 text-navy-900 bg-light-bg border ${error ? 'border-error' : 'border-light-border'} rounded-xl text-sm shadow-xs focus:bg-white focus:outline-none focus:ring-2 focus:ring-accent focus:border-transparent transition-all duration-200`}
             {...props}
         >
             {children}
@@ -70,7 +70,7 @@ const TextArea: React.FC<React.TextareaHTMLAttributes<HTMLTextAreaElement> & { l
         <textarea
             id={id}
             rows={3}
-            className={`w-full px-3 py-2 text-light-text-primary dark:text-dark-text-primary bg-light-bg dark:bg-dark-bg border ${error ? 'border-red-500' : 'border-light-border dark:border-dark-border'} rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent transition-all duration-200`}
+            className={`w-full px-3.5 py-2.5 text-navy-900 bg-light-bg border ${error ? 'border-error' : 'border-light-border'} rounded-xl text-sm shadow-xs focus:bg-white focus:outline-none focus:ring-2 focus:ring-accent focus:border-transparent transition-all duration-200`}
             {...props}
         />
         {error && <p className="mt-1 text-xs text-red-500 absolute bottom-0">{error}</p>}
@@ -113,18 +113,18 @@ const Stepper: React.FC<{ currentStep: number }> = ({ currentStep }) => {
             <div className="hidden md:block">
                 <ol className="flex items-center w-full">
                     {steps.map((step, index) => (
-                        <li key={step} className={`flex w-full items-center ${index < steps.length - 1 ? "after:content-[''] after:w-full after:h-1 after:border-b after:border-4 after:inline-block" : ''} ${index < currentStep ? 'text-[#E7A700] after:border-[#E7A700]' : index === currentStep ? 'text-[#E7A700] after:border-gray-200' : 'text-gray-400 after:border-gray-200'}`}>
-                            <span className={`flex items-center justify-center w-10 h-10 rounded-full lg:h-12 lg:w-12 shrink-0 ${index < currentStep ? 'bg-[#E7A700]' : index === currentStep ? 'bg-[#E7A700] ring-4 ring-[#E7A700]/30' : 'bg-gray-200'}`}>
-                                <span className={`font-bold ${index <= currentStep ? 'text-white' : 'text-gray-600'}`}>
+                        <li key={step} className={`flex w-full items-center ${index < steps.length - 1 ? "after:content-[''] after:w-full after:h-1 after:border-b after:border-2 after:inline-block after:rounded-full" : ''} ${index < currentStep ? 'text-navy-900 after:border-gold' : index === currentStep ? 'text-navy-900 after:border-light-border' : 'text-light-text-muted after:border-light-border'}`}>
+                            <span className={`flex items-center justify-center w-10 h-10 rounded-full lg:h-11 lg:w-11 shrink-0 transition-all ${index < currentStep ? 'bg-navy-900 text-gold-light' : index === currentStep ? 'bg-navy-900 text-gold-light ring-4 ring-gold/30 shadow-sm' : 'bg-light-surface text-light-text-muted border border-light-border'}`}>
+                                <span className="font-bold text-sm">
                                     {index + 1}
                                 </span>
                             </span>
                         </li>
                     ))}
                 </ol>
-                <div className="flex justify-between mt-2 text-sm font-medium text-gray-600">
+                <div className="flex justify-between mt-2.5 text-xs font-semibold text-light-text-muted">
                     {steps.map((step, index) => (
-                        <span key={index} className={`text-center ${index === currentStep ? 'text-[#E7A700] font-bold' : ''}`} style={{ flexBasis: '20%' }}>
+                        <span key={index} className={`text-center ${index === currentStep ? 'text-navy-900 font-bold' : index < currentStep ? 'text-gold-dark font-semibold' : ''}`} style={{ flexBasis: '20%' }}>
                             {step}
                         </span>
                     ))}
@@ -132,20 +132,19 @@ const Stepper: React.FC<{ currentStep: number }> = ({ currentStep }) => {
             </div>
 
             {/* Mobile Stepper (Simplified) */}
-            <div className="md:hidden flex flex-col items-center justify-center space-y-2 bg-gray-50 p-4 rounded-lg border border-gray-100">
+            <div className="md:hidden flex flex-col items-center justify-center space-y-2.5 bg-light-bg p-4 rounded-2xl border border-light-border">
                 <div className="flex items-center space-x-3">
-                    <span className="flex items-center justify-center w-10 h-10 rounded-full bg-[#E7A700] text-white font-bold ring-4 ring-[#E7A700]/30">
+                    <span className="flex items-center justify-center w-10 h-10 rounded-full bg-navy-900 text-gold-light font-bold ring-4 ring-gold/25">
                         {currentStep + 1}
                     </span>
                     <div className="flex flex-col">
-                        <span className="text-xs text-gray-500 font-medium uppercase tracking-wider">Step {currentStep + 1} of {steps.length}</span>
-                        <span className="text-lg font-bold text-[#E7A700]">{steps[currentStep]}</span>
+                        <span className="text-[11px] text-light-text-muted font-bold uppercase tracking-wider">Step {currentStep + 1} of {steps.length}</span>
+                        <span className="text-base font-extrabold text-navy-900 font-heading">{steps[currentStep]}</span>
                     </div>
                 </div>
-                {/* Simple Progress Bar */}
-                <div className="w-full bg-gray-200 rounded-full h-2 mt-2">
+                <div className="w-full bg-slate-200 rounded-full h-2 mt-1 overflow-hidden">
                     <div
-                        className="bg-[#E7A700] h-2 rounded-full transition-all duration-300"
+                        className="bg-gradient-to-r from-navy-900 to-gold h-2 rounded-full transition-all duration-300"
                         style={{ width: `${((currentStep + 1) / steps.length) * 100}%` }}
                     ></div>
                 </div>
@@ -864,7 +863,7 @@ const RegistrationForm: React.FC<RegistrationFormProps> = ({ userData, setUserDa
                                     </button>
                                 </div>
                             ))}
-                            <button type="button" onClick={() => addExperience('employee')} className="text-sm font-medium text-[#E7A700] hover:text-[#CF9500]">+ Add Employment</button>
+                            <button type="button" onClick={() => addExperience('employee')} className="text-sm font-semibold text-accent hover:text-navy-900 transition-colors">+ Add Employment</button>
                         </div>
                         {/* Entrepreneur */}
                         <div>
@@ -889,7 +888,7 @@ const RegistrationForm: React.FC<RegistrationFormProps> = ({ userData, setUserDa
                                     </button>
                                 </div>
                             ))}
-                            <button type="button" onClick={() => addExperience('entrepreneur')} className="text-sm font-medium text-[#E7A700] hover:text-[#CF9500]">+ Add Business</button>
+                            <button type="button" onClick={() => addExperience('entrepreneur')} className="text-sm font-semibold text-accent hover:text-navy-900 transition-colors">+ Add Business</button>
                         </div>
                         {/* Open to Work */}
                         <div>
@@ -900,7 +899,7 @@ const RegistrationForm: React.FC<RegistrationFormProps> = ({ userData, setUserDa
                                 onChange={(e) => setUserData(prev => ({ ...prev, experience: { ...prev.experience, isOpenToWork: e.target.checked } }))} />
 
                             {userData.experience.isOpenToWork && (
-                                <div className="mt-4 pl-6 border-l-2 border-[#E7A700] space-y-4">
+                                <div className="mt-4 pl-6 border-l-2 border-gold space-y-4">
                                     <TextArea label="Technical Skills" value={userData.experience.openToWorkDetails.technicalSkills} onChange={handleOpenToWorkDetailsChange('technicalSkills')} />
                                     <TextArea label="Certifications" value={userData.experience.openToWorkDetails.certifications} onChange={handleOpenToWorkDetailsChange('certifications')} />
                                     <TextArea label="Soft Skills" value={userData.experience.openToWorkDetails.softSkills} onChange={handleOpenToWorkDetailsChange('softSkills')} />

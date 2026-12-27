@@ -5,7 +5,7 @@ const DteLogo = () => (
         <title>DTE Alumni Association Logo</title>
         <circle cx="60" cy="60" r="58" fill="#FFF9EE" stroke="#DDD2B5" strokeWidth="4"/>
         <text x="50%" y="55%" dominantBaseline="middle" textAnchor="middle" fontFamily="sans-serif" fontSize="48" fontWeight="bold" fill="#2E2E2E">
-            DT<tspan fill="#E7A700">E</tspan>
+            DT<tspan fill="#C89B3C">E</tspan>
         </text>
     </svg>
 );
@@ -27,7 +27,7 @@ const Header: React.FC<HeaderProps> = ({ isRegistered, isLoggedIn, onLogout, isA
           {isAdminView && onAdminClick && (
             <button
               onClick={onAdminClick}
-              className="text-sm font-medium px-3 py-1 rounded-md bg-[#FFF8E5] border border-[#E7A700] text-[#CF9500] hover:bg-[#FFF2D0]"
+              className="text-sm font-semibold px-3 py-1 rounded-lg bg-gold-soft border border-gold/40 text-gold-dark hover:bg-gold/15 transition-colors"
               title="Admin Dashboard"
             >
               Admin Dashboard

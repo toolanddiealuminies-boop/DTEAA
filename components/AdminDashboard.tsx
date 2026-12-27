@@ -761,64 +761,84 @@ const AdminDashboard: React.FC<Props> = ({ users = [], onVerify, onReject }) => 
   };
 
   return (
-    <div className="max-w-6xl mx-auto mt-8 bg-white dark:bg-dark-card rounded-lg shadow-lg border border-light-border dark:border-dark-border relative z-10 transition-colors duration-200 overflow-hidden">
+    <div className="max-w-7xl mx-auto mt-2 bg-white rounded-3xl shadow-card-hover border border-light-border relative z-10 overflow-hidden">
 
-      {/* Dashboard Header & Tabs */}
-      <div className="bg-gray-50 dark:bg-gray-900/50 border-b border-gray-200 dark:border-gray-700 p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <h2 className="text-2xl font-bold text-light-text-primary dark:text-dark-text-primary">Admin Dashboard</h2>
+      {/* Deep Navy Command Bar Header & Tabs */}
+      <div className="bg-gradient-to-br from-navy-950 via-navy-900 to-navy-800 text-white px-6 py-6 border-b-2 border-gold/60 space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-gold-light mb-1">
+              DTEAA Administration
+            </p>
+            <h2 className="text-2xl sm:text-3xl font-extrabold font-heading tracking-tight text-white">
+              Admin Command Center
+            </h2>
+          </div>
+          <div className="flex flex-wrap gap-2 text-xs font-semibold">
+            <span className="px-3 py-1.5 rounded-full bg-white/10 border border-white/15 text-slate-200 tabular-nums">
+              Total: <strong className="text-white">{users.length}</strong>
+            </span>
+            <span className="px-3 py-1.5 rounded-full bg-amber-500/20 border border-amber-400/35 text-amber-200 tabular-nums">
+              Pending: <strong className="text-white">{users.filter(u => u.status === 'pending').length}</strong>
+            </span>
+            <span className="px-3 py-1.5 rounded-full bg-emerald-500/20 border border-emerald-400/35 text-emerald-200 tabular-nums">
+              Verified: <strong className="text-white">{users.filter(u => u.status === 'verified').length}</strong>
+            </span>
+          </div>
+        </div>
 
-        <div className="flex flex-wrap bg-gray-200 dark:bg-gray-700 p-1 rounded-lg">
+        <div className="flex flex-wrap gap-1.5 bg-navy-950/60 border border-navy-700/70 p-1.5 rounded-2xl">
           <button
             onClick={() => setActiveView('verifications')}
-            className={`px-4 py-2 text-sm font-medium rounded-lg transition-colors flex items-center gap-2
-            ${activeView === 'verifications' ? 'bg-primary text-white shadow-md' : 'bg-white dark:bg-dark-card text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 border border-gray-200 dark:border-gray-700'}`}
+            className={`px-3.5 py-2 text-xs sm:text-sm font-semibold rounded-xl transition-all flex items-center gap-2
+            ${activeView === 'verifications' ? 'bg-gold-light text-navy-950 shadow-sm' : 'text-slate-300 hover:bg-white/10 hover:text-white'}`}
           >
             <UserCheck className="w-4 h-4" />
-            Member Verifications
+            Verifications
+          </button>
+          <button
+            onClick={() => setActiveView('alumni-meet-2027')}
+            className={`px-3.5 py-2 text-xs sm:text-sm font-semibold rounded-xl transition-all flex items-center gap-2
+            ${activeView === 'alumni-meet-2027' ? 'bg-gold-light text-navy-950 shadow-sm' : 'text-slate-300 hover:bg-white/10 hover:text-white'}`}
+          >
+            <CalendarCheck className="w-4 h-4" />
+            Alumni Meet 2027
           </button>
           <button
             onClick={() => setActiveView('events')}
-            className={`px-4 py-2 text-sm font-medium rounded-lg transition-colors flex items-center gap-2
-            ${activeView === 'events' ? 'bg-primary text-white shadow-md' : 'bg-white dark:bg-dark-card text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 border border-gray-200 dark:border-gray-700'}`}
+            className={`px-3.5 py-2 text-xs sm:text-sm font-semibold rounded-xl transition-all flex items-center gap-2
+            ${activeView === 'events' ? 'bg-gold-light text-navy-950 shadow-sm' : 'text-slate-300 hover:bg-white/10 hover:text-white'}`}
           >
             <Ticket className="w-4 h-4" />
             Registrations
           </button>
           <button
             onClick={() => setActiveView('sponsorships')}
-            className={`px-4 py-2 text-sm font-medium rounded-lg transition-colors flex items-center gap-2
-            ${activeView === 'sponsorships' ? 'bg-primary text-white shadow-md' : 'bg-white dark:bg-dark-card text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 border border-gray-200 dark:border-gray-700'}`}
+            className={`px-3.5 py-2 text-xs sm:text-sm font-semibold rounded-xl transition-all flex items-center gap-2
+            ${activeView === 'sponsorships' ? 'bg-gold-light text-navy-950 shadow-sm' : 'text-slate-300 hover:bg-white/10 hover:text-white'}`}
           >
             <Heart className="w-4 h-4" />
             Donations &amp; Sponsorships
           </button>
           <button
             onClick={() => setActiveView('invoices')}
-            className={`px-4 py-2 text-sm font-medium rounded-lg transition-colors flex items-center gap-2
-            ${activeView === 'invoices' ? 'bg-primary text-white shadow-md' : 'bg-white dark:bg-dark-card text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 border border-gray-200 dark:border-gray-700'}`}
+            className={`px-3.5 py-2 text-xs sm:text-sm font-semibold rounded-xl transition-all flex items-center gap-2
+            ${activeView === 'invoices' ? 'bg-gold-light text-navy-950 shadow-sm' : 'text-slate-300 hover:bg-white/10 hover:text-white'}`}
           >
             <FileText className="w-4 h-4" />
             Invoices
           </button>
           <button
             onClick={() => setActiveView('manage-events')}
-            className={`px-4 py-2 text-sm font-medium rounded-lg transition-colors flex items-center gap-2
-            ${activeView === 'manage-events' ? 'bg-primary text-white shadow-md' : 'bg-white dark:bg-dark-card text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 border border-gray-200 dark:border-gray-700'}`}
+            className={`px-3.5 py-2 text-xs sm:text-sm font-semibold rounded-xl transition-all flex items-center gap-2
+            ${activeView === 'manage-events' ? 'bg-gold-light text-navy-950 shadow-sm' : 'text-slate-300 hover:bg-white/10 hover:text-white'}`}
           >
             <Settings className="w-4 h-4" />
             Manage Events
           </button>
-          <button
-            onClick={() => setActiveView('alumni-meet-2027')}
-            className={`px-4 py-2 text-sm font-medium rounded-lg transition-colors flex items-center gap-2
-            ${activeView === 'alumni-meet-2027' ? 'bg-primary text-white shadow-md' : 'bg-white dark:bg-dark-card text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 border border-gray-200 dark:border-gray-700'}`}
-          >
-            <CalendarCheck className="w-4 h-4" />
-            Alumni Meet 2027
-          </button>
         </div>
       </div>
-      <div className="p-6">
+      <div className="p-5 sm:p-8">
         <InvoiceModal
           isOpen={!!viewInvoice}
           onClose={() => setViewInvoice(null)}
@@ -838,15 +858,15 @@ const AdminDashboard: React.FC<Props> = ({ users = [], onVerify, onReject }) => 
             <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
               <div>
                 <h3 className="text-xl font-bold text-gray-900 dark:text-white flex items-center gap-2">
-                  Alumni Meet 2026 <span className="text-xs bg-[#E7A700] text-[#003366] px-2 py-1 rounded-full uppercase">Upcoming</span>
+                  Alumni Meet 2026 <span className="text-xs bg-gold-soft text-gold-dark border border-gold/40 px-2.5 py-0.5 rounded-full uppercase font-bold">Upcoming</span>
                 </h3>
                 <p className="text-sm text-gray-500 dark:text-gray-400">Manage event participants and details.</p>
               </div>
               <button
                 onClick={exportToExcel}
-                className="flex items-center gap-2 px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 transition shadow-sm"
+                className="flex items-center gap-2 px-4 py-2.5 bg-navy-900 text-white text-sm font-semibold rounded-xl hover:bg-navy-800 transition shadow-sm"
               >
-                <Download size={18} />
+                <Download size={16} className="text-gold-light" />
                 Export to Excel
               </button>
             </div>

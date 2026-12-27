@@ -22,7 +22,7 @@ const CONTACT_FIELDS = [
 ] as const;
 
 const inputClass =
-  'w-full px-4 py-3 bg-white border border-gray-400 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary';
+  'w-full px-4 py-2.5 bg-light-bg border border-light-border rounded-xl text-sm text-navy-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-accent focus:border-transparent transition-all';
 
 const DonationReceiptForm: React.FC<DonationReceiptFormProps> = ({ onBack, onSubmitted }) => {
   const [isMember, setIsMember] = useState<boolean | null>(null);
@@ -31,17 +31,19 @@ const DonationReceiptForm: React.FC<DonationReceiptFormProps> = ({ onBack, onSub
   const [file, setFile] = useState<File | null>(null);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
-  const submittingRef = useRef(false); // Blocks a second submit before re-render.
-  const uploadedRef = useRef<{ file: File; path: string } | null>(null); // Reused when a submit is retried.
+  const submittingRef = useRef(false);
+  const uploadedRef = useRef<{ file: File; path: string } | null>(null);
 
   useEffect(() => {
     let active = true;
     isKnownMember()
       .catch(() => false)
-      .then(known => {
+      .then((known) => {
         if (active) setIsMember(known);
       });
-    return () => { active = false; };
+    return () => {
+      active = false;
+    };
   }, []);
 
   const validate = (): string => {
@@ -85,8 +87,8 @@ const DonationReceiptForm: React.FC<DonationReceiptFormProps> = ({ onBack, onSub
 
   if (isMember === null) {
     return (
-      <p role="status" className="flex items-center justify-center gap-3 py-12 text-light-text-secondary">
-        <Loader2 className="w-5 h-5 animate-spin text-primary" aria-hidden="true" />
+      <p role="status" className="flex items-center justify-center gap-3 py-12 text-light-text-secondary text-sm">
+        <Loader2 className="w-5 h-5 animate-spin text-accent" aria-hidden="true" />
         Loading...
       </p>
     );
@@ -94,68 +96,74 @@ const DonationReceiptForm: React.FC<DonationReceiptFormProps> = ({ onBack, onSub
 
   return (
     <form onSubmit={handleSubmit} noValidate>
-      <p className="text-light-text-secondary mb-5">
+      <p className="text-sm text-light-text-secondary mb-5">
         Send your receipt after paying, so the association can confirm your donation.
       </p>
       <fieldset disabled={saving} className="space-y-4">
         <legend className="sr-only">Donation details</legend>
-        {!isMember && CONTACT_FIELDS.map(field => (
-          <div key={field.name}>
-            <label htmlFor={`donor-${field.name}`} className="block font-semibold mb-1">{field.label}</label>
-            <input
-              id={`donor-${field.name}`}
-              type={field.type}
-              autoComplete={field.autoComplete}
-              maxLength={field.name === 'phone' ? 20 : 100}
-              value={contact[field.name]}
-              onChange={e => {
-                const { value } = e.target;
-                setContact(current => ({ ...current, [field.name]: value }));
-              }}
-              className={inputClass}
-            />
-          </div>
-        ))}
+        {!isMember &&
+          CONTACT_FIELDS.map((field) => (
+            <div key={field.name}>
+              <label htmlFor={`donor-${field.name}`} className="block text-sm font-semibold text-navy-900 mb-1.5">
+                {field.label}
+              </label>
+              <input
+                id={`donor-${field.name}`}
+                type={field.type}
+                autoComplete={field.autoComplete}
+                maxLength={field.name === 'phone' ? 20 : 100}
+                value={contact[field.name]}
+                onChange={(e) => {
+                  const { value } = e.target;
+                  setContact((current) => ({ ...current, [field.name]: value }));
+                }}
+                className={inputClass}
+              />
+            </div>
+          ))}
         <div>
-          <label htmlFor="donor-amount" className="block font-semibold mb-1">Amount paid (₹)</label>
+          <label htmlFor="donor-amount" className="block text-sm font-semibold text-navy-900 mb-1.5">
+            Amount paid (₹)
+          </label>
           <input
             id="donor-amount"
             type="text"
             inputMode="numeric"
             autoComplete="off"
             value={amount}
-            onChange={e => setAmount(e.target.value)}
-            className={inputClass}
+            onChange={(e) => setAmount(e.target.value)}
+            className={`${inputClass} font-semibold tabular-nums`}
           />
         </div>
         <div>
-          <label htmlFor="donor-receipt" className="block font-semibold mb-1">Payment receipt</label>
+          <label htmlFor="donor-receipt" className="block text-sm font-semibold text-navy-900 mb-1.5">
+            Payment receipt
+          </label>
           <input
             id="donor-receipt"
             type="file"
             accept={Object.keys(RECEIPT_EXTENSIONS).join(',')}
             aria-describedby="donor-receipt-hint"
-            onChange={e => setFile(e.target.files?.[0] ?? null)}
-            className="block w-full text-sm file:mr-3 file:py-2 file:px-4 file:rounded-lg file:border-0 file:bg-primary/10 file:text-primary file:font-semibold"
+            onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+            className="block w-full text-sm file:mr-3 file:py-2 file:px-4 file:rounded-lg file:border-0 file:bg-accent-soft file:text-accent file:font-semibold hover:file:bg-blue-100 transition-colors"
           />
-          <p id="donor-receipt-hint" className="text-sm text-light-text-secondary mt-1">
+          <p id="donor-receipt-hint" className="text-xs text-light-text-muted mt-1.5">
             Screenshot, photo or PDF, up to 5 MB. Only administrators can open it.
           </p>
         </div>
       </fieldset>
       {error && (
-        <p role="alert" className="mt-4 p-3 rounded-lg bg-red-50 border border-red-200 text-red-800">{error}</p>
+        <p role="alert" className="mt-4 p-3 rounded-xl bg-error-bg border border-error-border text-error-text text-sm">
+          {error}
+        </p>
       )}
       <div className="flex flex-col sm:flex-row gap-3 mt-6">
-        <Button
-          type="submit"
-          size="lg"
-          disabled={saving}
-          icon={saving ? <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" /> : undefined}
-        >
+        <Button type="submit" size="lg" loading={saving} className="flex-1">
           {saving ? 'Sending...' : 'Send receipt'}
         </Button>
-        <Button size="lg" variant="outline" onClick={onBack} disabled={saving}>Back</Button>
+        <Button size="lg" variant="outline" onClick={onBack} disabled={saving}>
+          Back
+        </Button>
       </div>
     </form>
   );

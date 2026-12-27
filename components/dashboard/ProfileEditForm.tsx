@@ -45,7 +45,7 @@ const Input: React.FC<React.InputHTMLAttributes<HTMLInputElement> & { label: str
       <input
         id={id}
         ref={inputRef}
-        className={`w-full px-3 py-2 text-light-text-primary bg-light-bg border ${error ? 'border-red-500' : 'border-light-border'} rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent transition-all duration-200 ${isDate && !props.value ? 'text-gray-400' : ''}`}
+        className={`w-full px-3.5 py-2.5 text-navy-900 bg-light-bg border ${error ? 'border-error' : 'border-light-border'} rounded-xl text-sm shadow-xs focus:bg-white focus:outline-none focus:ring-2 focus:ring-accent focus:border-transparent transition-all duration-200 ${isDate && !props.value ? 'text-gray-400' : ''}`}
         {...props}
         onFocus={handleDateFocus}
       />
@@ -61,7 +61,7 @@ const Select: React.FC<React.SelectHTMLAttributes<HTMLSelectElement> & { label: 
     </label>
     <select
       id={id}
-      className={`w-full px-3 py-2 text-light-text-primary bg-light-bg border ${error ? 'border-red-500' : 'border-light-border'} rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent transition-all duration-200`}
+      className={`w-full px-3.5 py-2.5 text-navy-900 bg-light-bg border ${error ? 'border-error' : 'border-light-border'} rounded-xl text-sm shadow-xs focus:bg-white focus:outline-none focus:ring-2 focus:ring-accent focus:border-transparent transition-all duration-200`}
       {...props}
     >
       {children}
@@ -78,7 +78,7 @@ const TextArea: React.FC<React.TextareaHTMLAttributes<HTMLTextAreaElement> & { l
     <textarea
       id={id}
       rows={3}
-      className={`w-full px-3 py-2 text-light-text-primary bg-light-bg border ${error ? 'border-red-500' : 'border-light-border'} rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent transition-all duration-200`}
+      className={`w-full px-3.5 py-2.5 text-navy-900 bg-light-bg border ${error ? 'border-error' : 'border-light-border'} rounded-xl text-sm shadow-xs focus:bg-white focus:outline-none focus:ring-2 focus:ring-accent focus:border-transparent transition-all duration-200`}
       {...props}
     />
     {error && <p className="mt-1 text-xs text-red-500 absolute bottom-0">{error}</p>}

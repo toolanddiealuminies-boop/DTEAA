@@ -127,15 +127,15 @@ const SponsorModal: React.FC<SponsorModalProps> = ({ isOpen, onClose, userId, ev
     }
 
     return (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm animate-fade-in">
-            <div className="bg-white dark:bg-dark-card w-full max-w-lg rounded-2xl shadow-xl overflow-hidden flex flex-col max-h-[90vh]">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-navy-950/60 backdrop-blur-sm animate-fade-in">
+            <div className="bg-white w-full max-w-lg rounded-3xl shadow-2xl border border-light-border overflow-hidden flex flex-col max-h-[90vh]">
                 {/* Header */}
-                <div className="px-6 py-4 border-b border-gray-100 dark:border-gray-800 flex justify-between items-center bg-gray-50 dark:bg-gray-900/50">
-                    <h3 className="text-xl font-bold text-gray-900 dark:text-white flex items-center gap-2">
-                        <DollarSign className="w-6 h-6 text-primary" />
+                <div className="px-6 py-5 border-b border-gold/40 flex justify-between items-center bg-gradient-to-r from-navy-900 to-navy-800 text-white">
+                    <h3 className="text-lg sm:text-xl font-bold font-heading flex items-center gap-2">
+                        <DollarSign className="w-5 h-5 text-gold-light" />
                         Sponsor Event
                     </h3>
-                    <button onClick={handleClose} className="text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 transition-colors text-lg">
+                    <button onClick={handleClose} aria-label="Close sponsor modal" className="p-1.5 rounded-xl text-slate-300 hover:text-white hover:bg-white/10 transition-colors">
                         <X className="w-5 h-5" />
                     </button>
                 </div>
@@ -144,34 +144,34 @@ const SponsorModal: React.FC<SponsorModalProps> = ({ isOpen, onClose, userId, ev
                 <div className="p-6 overflow-y-auto space-y-6">
                     {/* Amount Input */}
                     <div>
-                        <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                        <label className="block text-sm font-semibold text-navy-900 mb-2">
                             Sponsorship Amount (₹)
                         </label>
                         <div className="relative">
-                            <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500">₹</span>
+                            <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-navy-900 font-bold">₹</span>
                             <input
                                 type="number"
                                 min="100"
                                 value={amount}
                                 onChange={(e) => setAmount(Number(e.target.value))}
                                 onWheel={(e) => e.currentTarget.blur()}
-                                className="w-full pl-8 pr-4 py-3 rounded-xl border border-gray-300 dark:border-gray-700 bg-white dark:bg-dark-bg text-gray-900 dark:text-white focus:ring-2 focus:ring-primary/50 focus:border-primary transition-all"
+                                className="w-full pl-9 pr-4 py-3 rounded-xl border border-light-border bg-light-bg text-navy-900 font-bold tabular-nums focus:bg-white focus:ring-2 focus:ring-accent focus:border-transparent outline-none transition-all"
                                 placeholder="Enter amount"
                             />
                         </div>
                     </div>
 
                     {/* Payment Details */}
-                    <div className="bg-blue-50 dark:bg-blue-900/20 p-4 rounded-xl border border-blue-100 dark:border-blue-800/50">
-                        <h4 className="text-sm font-bold text-blue-800 dark:text-blue-300 mb-4 uppercase tracking-wider">
+                    <div className="bg-light-bg p-4 rounded-2xl border border-light-border">
+                        <h4 className="text-xs font-bold text-navy-900 mb-4 uppercase tracking-[0.12em]">
                             Payment Methods
                         </h4>
 
-                        <div className="space-y-6">
+                        <div className="space-y-4">
                             {/* UPI Payment */}
-                            <div className="bg-white dark:bg-dark-bg p-3 rounded-lg border border-blue-100 dark:border-blue-800/30">
-                                <h5 className="font-semibold text-gray-700 dark:text-gray-300 mb-2 flex items-center text-sm">
-                                    <Smartphone className="w-5 h-5 text-[#E7A700] mr-2" />
+                            <div className="bg-white p-4 rounded-xl border border-light-border">
+                                <h5 className="font-bold text-navy-900 mb-2.5 flex items-center text-sm">
+                                    <Smartphone className="w-4 h-4 text-gold-dark mr-2" />
                                     UPI Payment
                                 </h5>
 
@@ -206,9 +206,9 @@ const SponsorModal: React.FC<SponsorModalProps> = ({ isOpen, onClose, userId, ev
                             </div>
 
                             {/* Bank Transfer */}
-                            <div className="bg-white dark:bg-dark-bg p-3 rounded-lg border border-blue-100 dark:border-blue-800/30">
-                                <h5 className="font-semibold text-gray-700 dark:text-gray-300 mb-3 flex items-center text-sm">
-                                    <Landmark className="w-5 h-5 text-[#E7A700] mr-2" />
+                            <div className="bg-white p-4 rounded-xl border border-light-border">
+                                <h5 className="font-bold text-navy-900 mb-3 flex items-center text-sm">
+                                    <Landmark className="w-4 h-4 text-accent mr-2" />
                                     Bank Transfer
                                 </h5>
 
@@ -319,10 +319,10 @@ const SponsorModal: React.FC<SponsorModalProps> = ({ isOpen, onClose, userId, ev
                 </div>
 
                 {/* Footer */}
-                <div className="px-6 py-4 border-t border-gray-100 dark:border-gray-800 bg-gray-50 dark:bg-gray-900/50 flex justify-end gap-3">
+                <div className="px-6 py-4 border-t border-light-border bg-light-bg flex justify-end gap-3">
                     <button
                         onClick={handleClose}
-                        className="px-4 py-2 text-gray-700 dark:text-gray-300 font-medium hover:bg-gray-200 dark:hover:bg-gray-800 rounded-lg transition-colors"
+                        className="px-4 py-2.5 text-light-text-secondary font-semibold text-sm hover:bg-light-surface hover:text-navy-900 rounded-xl transition-colors"
                         disabled={loading}
                     >
                         Cancel
@@ -330,7 +330,7 @@ const SponsorModal: React.FC<SponsorModalProps> = ({ isOpen, onClose, userId, ev
                     <button
                         onClick={handleSubmit}
                         disabled={loading}
-                        className="px-6 py-2 bg-gradient-to-r from-primary to-secondary text-white font-bold rounded-lg shadow-lg hover:shadow-xl transition-all transform active:scale-95 disabled:opacity-70 disabled:cursor-not-allowed flex items-center gap-2"
+                        className="px-6 py-2.5 bg-navy-900 hover:bg-navy-800 text-white font-semibold text-sm rounded-xl shadow-sm hover:shadow-navy transition-all active:scale-[0.98] disabled:opacity-60 disabled:cursor-not-allowed flex items-center gap-2"
                     >
                         {loading ? (
                             <>

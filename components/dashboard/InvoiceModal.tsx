@@ -73,20 +73,20 @@ const InvoiceModal: React.FC<InvoiceModalProps> = ({ isOpen, onClose, invoice, u
                 >
 
                     {/* Actions Bar (Hidden on Print) */}
-                    <div className="actions-bar flex justify-between items-center p-4 bg-gray-50 border-b border-gray-200">
-                        <h3 className="font-bold text-gray-700">Receipt</h3>
+                    <div className="actions-bar flex justify-between items-center px-5 py-3.5 bg-navy-900 text-white border-b border-gold/40">
+                        <h3 className="font-bold text-sm font-heading">Official Receipt / Invoice</h3>
                         <div className="flex gap-2">
                             <button
                                 onClick={handlePrint}
-                                className="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 transition"
+                                className="flex items-center gap-2 px-4 py-2 bg-gold-light text-navy-950 font-semibold text-sm rounded-xl hover:bg-gold transition"
                             >
-                                <Printer size={16} /> Print
+                                <Printer size={15} /> Print
                             </button>
                             <button
                                 onClick={onClose}
-                                className="p-2 text-gray-500 hover:bg-gray-200 rounded transition"
+                                className="p-2 text-slate-300 hover:bg-white/10 hover:text-white rounded-xl transition"
                             >
-                                <X size={20} />
+                                <X size={18} />
                             </button>
                         </div>
                     </div>
@@ -101,7 +101,7 @@ const InvoiceModal: React.FC<InvoiceModalProps> = ({ isOpen, onClose, invoice, u
                                     <img src="/dteaa_logo_light.png" alt="DTEAA Logo" className="h-24 w-auto object-contain" />
                                 </div>
                                 <div className="text-right">
-                                    <h2 className="text-xl font-bold text-[#003366]">Dindigul Tool Engineering Alumni Association</h2>
+                                    <h2 className="text-xl font-bold text-navy-900 font-heading">Dindigul Tool Engineering Alumni Association</h2>
                                     <p className="text-sm text-gray-600">43/16, Balasubramaniam Oil Mill Compound, Natham Road,</p>
                                     <p className="text-sm text-gray-600">Adianoothu, Dindigul - 624003</p>
                                     <p className="text-sm text-gray-600">Email: contact@dteaa.com</p>

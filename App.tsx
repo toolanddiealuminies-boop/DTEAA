@@ -1244,7 +1244,24 @@ const App: React.FC = () => {
   };
 
   const renderContent = () => {
-    if (loading) return <div className="text-center p-12 text-lg font-medium text-light-text-secondary dark:text-dark-text-secondary">Loading session...</div>;
+    if (loading) {
+      return (
+        <div className="min-h-[60vh] flex flex-col items-center justify-center gap-4 px-4">
+          <div className="relative">
+            <img
+              src="/dteaa_logo_light.png"
+              alt="DTEAA"
+              className="w-16 h-16 rounded-full object-cover ring-4 ring-gold/30 shadow-md"
+            />
+            <span className="absolute -inset-1.5 rounded-full border-2 border-transparent border-t-gold animate-spin" aria-hidden="true" />
+          </div>
+          <div className="text-center">
+            <p className="text-base font-bold text-navy-900 font-heading">DTEAA Portal</p>
+            <p className="text-xs text-light-text-muted mt-0.5">Loading your session...</p>
+          </div>
+        </div>
+      );
+    }
     if (showEventRegistration && session && isRegistered && userData) {
       return (
         <EventRegistrationPage
@@ -1402,8 +1419,17 @@ const App: React.FC = () => {
     );
   }
 
+  const isShowingHome =
+    !loading &&
+    !showEventRegistration &&
+    !isAdminView &&
+    !(!session && showLogin) &&
+    !(isRegistered && userData?.status === 'rejected') &&
+    !(!isRegistered && session);
+
   return (
     <Layout
+      fullBleed={isShowingHome}
       onLoginClick={() => setShowLogin(true)}
       isLoggedIn={!!session}
       isAdmin={userData?.role === 'admin'}
@@ -1438,20 +1464,23 @@ const App: React.FC = () => {
 
       {/* Verification Notification */}
       {showVerificationNotification && (
-        <div className="fixed top-24 right-4 z-50 animate-slide-in-right">
-          <div className="bg-success-light text-white px-6 py-4 rounded-lg shadow-lg flex items-center space-x-3">
-            <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
-            </svg>
-            <div>
-              <p className="font-semibold">Congratulations! 🎉</p>
-              <p className="text-sm">You have been verified. Your ID card is now available!</p>
+        <div className="fixed top-24 right-4 z-50 animate-slide-in-right max-w-sm">
+          <div className="bg-navy-900 text-white px-5 py-4 rounded-2xl shadow-navy border border-gold/50 flex items-start gap-3">
+            <div className="w-8 h-8 rounded-full bg-success/20 border border-emerald-400/40 flex items-center justify-center shrink-0">
+              <svg className="w-4 h-4 text-emerald-300" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
+              </svg>
+            </div>
+            <div className="flex-1 min-w-0">
+              <p className="font-bold text-sm text-gold-light">Membership Verified!</p>
+              <p className="text-xs text-slate-200 mt-0.5">Your Digital Alumni ID card is now available in your profile.</p>
             </div>
             <button
               onClick={() => setShowVerificationNotification(false)}
-              className="ml-4 text-white hover:text-gray-200"
+              className="text-slate-400 hover:text-white transition-colors"
+              aria-label="Close notification"
             >
-              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
               </svg>
             </button>
@@ -1459,15 +1488,18 @@ const App: React.FC = () => {
         </div>
       )}
 
-      {/* Global Page Header/Title - only show if NOT on Home Page as Hero suffices there */}
-      {(!session && !showLogin && !loading) ? null : (
-        <header className="text-center mb-10 animate-fade-in">
-          <h1 className="text-4xl sm:text-5xl font-bold bg-clip-text text-transparent bg-gradient-to-r from-[#E7A700] to-[#CF9500] pb-2 font-heading">
-            Dindigul Tool Engineering
+      {/* Contextual header only for registration onboarding */}
+      {isRegistration && !loading && (
+        <header className="text-center mb-8 animate-fade-in">
+          <p className="text-xs font-bold uppercase tracking-[0.14em] text-gold-dark mb-1">
+            Official Membership
+          </p>
+          <h1 className="text-3xl sm:text-4xl font-extrabold text-navy-900 font-heading">
+            DTEAA Alumni Registration
           </h1>
-          <h2 className="text-2xl sm:text-3xl font-semibold text-light-text-primary dark:text-dark-text-primary mt-1 font-heading">
-            Alumni Association
-          </h2>
+          <p className="text-sm text-light-text-secondary mt-1">
+            Complete the four steps below to register with the Dindigul Tool Engineering Alumni Association.
+          </p>
         </header>
       )}
 

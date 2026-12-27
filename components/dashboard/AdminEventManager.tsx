@@ -151,9 +151,9 @@ const AdminEventManager: React.FC<AdminEventManagerProps> = ({ onEventChange }) 
         </div>
         <button
           onClick={() => { resetForm(); setShowForm(true); }}
-          className="flex items-center gap-2 px-4 py-2 bg-primary text-white rounded-lg hover:bg-primary-hover transition shadow-sm"
+          className="flex items-center gap-2 px-4 py-2.5 bg-navy-900 text-white font-semibold text-sm rounded-xl hover:bg-navy-800 transition shadow-sm"
         >
-          <Plus size={18} />
+          <Plus size={16} className="text-gold-light" />
           Create Event
         </button>
       </div>
@@ -200,7 +200,7 @@ const AdminEventManager: React.FC<AdminEventManagerProps> = ({ onEventChange }) 
                   type="text"
                   value={formData.location}
                   onChange={(e) => setFormData(prev => ({ ...prev, location: e.target.value }))}
-                  placeholder="e.g., Institute of Tool Engineering, Dindigul"
+                  placeholder="e.g., Dindigul Tool Engineering Alumni Association"
                   className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary bg-white dark:bg-gray-800 text-gray-900 dark:text-white"
                 />
               </div>

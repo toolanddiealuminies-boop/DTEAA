@@ -1,13 +1,31 @@
-@import "tailwindcss";
+@import "tailwindcss" source(none);
+@source "./index.html";
+@source "./App.tsx";
+@source "./index.tsx";
+@source "./components";
+@source "./lib";
 @config "./tailwind.config.js";
+
+:root {
+  --dteaa-navy-950: #071426;
+  --dteaa-navy-900: #0B1F3A;
+  --dteaa-navy-800: #132B4F;
+  --dteaa-accent: #1D4ED8;
+  --dteaa-gold: #C89B3C;
+  --dteaa-gold-light: #E5B94E;
+  --dteaa-gold-dark: #8C651C;
+  --dteaa-ivory: #F8F9FB;
+}
 
 @layer base {
   html {
     scroll-behavior: smooth;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
   }
 
   body {
-    @apply antialiased text-light-text-primary bg-light-bg dark:text-dark-text-primary dark:bg-dark-bg transition-colors duration-300 font-sans;
+    @apply antialiased text-light-text-primary bg-light-bg transition-colors duration-300 font-sans overflow-x-hidden;
   }
 
   h1,
@@ -16,6 +34,79 @@
   h4,
   h5,
   h6 {
-    @apply font-heading;
+    @apply font-heading tracking-tight;
+  }
+
+  button:not(:disabled),
+  a[href] {
+    @apply cursor-pointer;
+  }
+
+  :focus-visible {
+    @apply outline-none ring-2 ring-accent/70 ring-offset-2 ring-offset-light-bg;
+  }
+}
+
+@layer utilities {
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .skeleton-shimmer {
+    background: linear-gradient(90deg, #eef2f6 25%, #e2e8f0 50%, #eef2f6 75%);
+    background-size: 200% 100%;
+    animation: shimmer 1.6s ease-in-out infinite;
+  }
+
+  .bg-grid-subtle {
+    background-image:
+      linear-gradient(to right, rgba(255, 255, 255, 0.05) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(255, 255, 255, 0.05) 1px, transparent 1px);
+    background-size: 40px 40px;
+  }
+
+  .bg-grid-light {
+    background-image:
+      linear-gradient(to right, rgba(11, 31, 58, 0.04) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(11, 31, 58, 0.04) 1px, transparent 1px);
+    background-size: 36px 36px;
+  }
+
+  .gold-hairline {
+    background: linear-gradient(90deg, transparent, #C89B3C 30%, #E5B94E 50%, #C89B3C 70%, transparent);
+  }
+}
+
+/* Custom subtle scrollbar */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: #F1F4F8;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #CBD5E1;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #94A3B8;
+}
+
+/* Accessibility: respect reduced motion preference */
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
   }
 }

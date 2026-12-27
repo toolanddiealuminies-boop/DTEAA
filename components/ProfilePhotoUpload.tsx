@@ -189,16 +189,16 @@ const ProfilePhotoUpload: React.FC<ProfilePhotoUploadProps> = ({ value, onChange
 
   return (
     <div className="relative pb-5">
-      <label className="block text-sm font-medium text-[#555555] mb-1">
+      <label className="block text-sm font-semibold text-navy-900 mb-2">
         Profile Photo
-        <span className="text-xs text-gray-400 ml-1">(Optional)</span>
+        <span className="text-xs font-normal text-light-text-muted ml-1">(Optional)</span>
       </label>
 
       <div className="flex flex-col items-center space-y-4">
         {/* Photo Preview */}
         <div className="relative">
           {value ? (
-            <div className="w-32 h-32 rounded-full overflow-hidden border-4 border-[#E7A700] bg-gray-100">
+            <div className="w-32 h-32 rounded-full overflow-hidden ring-4 ring-gold/60 bg-light-surface shadow-sm">
               <img
                 src={value}
                 alt="Profile"
@@ -206,9 +206,9 @@ const ProfilePhotoUpload: React.FC<ProfilePhotoUploadProps> = ({ value, onChange
               />
             </div>
           ) : (
-            <div className="w-32 h-32 rounded-full bg-gray-200 border-4 border-gray-300 flex items-center justify-center">
-              <svg className="w-12 h-12 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
+            <div className="w-32 h-32 rounded-full bg-light-surface border-2 border-dashed border-light-border flex items-center justify-center">
+              <svg className="w-12 h-12 text-light-text-muted" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.75} d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
               </svg>
             </div>
           )}
@@ -219,7 +219,7 @@ const ProfilePhotoUpload: React.FC<ProfilePhotoUploadProps> = ({ value, onChange
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="px-4 py-2 text-sm font-medium text-white bg-[#E7A700] border border-transparent rounded-md shadow-sm hover:bg-[#CF9500] focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-[#E7A700]"
+            className="px-4 py-2 text-sm font-semibold text-white bg-navy-900 border border-transparent rounded-xl shadow-sm hover:bg-navy-800 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-accent transition-colors"
           >
             {value ? 'Change Photo' : 'Upload Photo'}
           </button>
@@ -228,7 +228,7 @@ const ProfilePhotoUpload: React.FC<ProfilePhotoUploadProps> = ({ value, onChange
             <button
               type="button"
               onClick={handleRemove}
-              className="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md shadow-sm hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-[#E7A700]"
+              className="px-4 py-2 text-sm font-semibold text-navy-900 bg-white border border-light-border rounded-xl shadow-xs hover:bg-light-surface focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-accent transition-colors"
             >
               Remove
             </button>
@@ -246,9 +246,9 @@ const ProfilePhotoUpload: React.FC<ProfilePhotoUploadProps> = ({ value, onChange
 
       {/* Photo Editor Modal */}
       {showEditor && originalImage && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-          <div className="bg-white rounded-lg p-6 max-w-md w-full mx-4">
-            <h3 className="text-lg font-semibold text-[#2E2E2E] mb-4">Edit Profile Photo</h3>
+        <div className="fixed inset-0 bg-navy-950/60 backdrop-blur-sm flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-2xl border border-light-border shadow-2xl p-6 max-w-md w-full">
+            <h3 className="text-lg font-bold text-navy-900 font-heading mb-4">Edit Profile Photo</h3>
 
             {/* Canvas for editing */}
             <div className="flex flex-col items-center space-y-4">
@@ -257,7 +257,7 @@ const ProfilePhotoUpload: React.FC<ProfilePhotoUploadProps> = ({ value, onChange
                   ref={canvasRef}
                   width={CANVAS_SIZE}
                   height={CANVAS_SIZE}
-                  className="border-2 border-[#E7A700] rounded-full cursor-move"
+                  className="ring-4 ring-gold/60 rounded-full cursor-move"
                   style={{ width: '200px', height: '200px', touchAction: 'none' }}
                   onMouseDown={handleMouseDown}
                   onMouseMove={handleMouseMove}
@@ -339,14 +339,14 @@ const ProfilePhotoUpload: React.FC<ProfilePhotoUploadProps> = ({ value, onChange
                 <button
                   type="button"
                   onClick={handleCancel}
-                  className="flex-1 px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md shadow-sm hover:bg-gray-50"
+                  className="flex-1 px-4 py-2.5 text-sm font-semibold text-navy-900 bg-white border border-light-border rounded-xl hover:bg-light-surface transition-colors"
                 >
                   Cancel
                 </button>
                 <button
                   type="button"
                   onClick={handleSave}
-                  className="flex-1 px-4 py-2 text-sm font-medium text-white bg-[#E7A700] border border-transparent rounded-md shadow-sm hover:bg-[#CF9500]"
+                  className="flex-1 px-4 py-2.5 text-sm font-semibold text-white bg-navy-900 border border-transparent rounded-xl shadow-sm hover:bg-navy-800 transition-colors"
                 >
                   Save Photo
                 </button>

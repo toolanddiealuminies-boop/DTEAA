@@ -208,34 +208,34 @@ const EventRegistrationModal: React.FC<EventRegistrationModalProps> = ({ isOpen,
     // step === 1 check ensures if we "Try Again" (changing step), we go to wizard.
 
     return (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
-            <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-xl max-w-lg w-full overflow-hidden transform transition-all max-h-[90vh] flex flex-col">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-navy-950/60 backdrop-blur-sm">
+            <div className="bg-white rounded-3xl shadow-2xl border border-light-border max-w-lg w-full overflow-hidden transform transition-all max-h-[90vh] flex flex-col">
                 {/* Header */}
-                <div className="flex justify-between items-center p-6 border-b border-gray-100 dark:border-gray-700 shrink-0">
-                    <h3 className="text-xl font-bold text-gray-900 dark:text-white">
+                <div className="flex justify-between items-center px-6 py-5 bg-gradient-to-r from-navy-900 to-navy-800 text-white border-b border-gold/40 shrink-0">
+                    <h3 className="text-lg sm:text-xl font-bold font-heading">
                         {showDetailsMode
                             ? (existingRegistration.attending ? 'Registration Details' : 'Registration Status')
                             : 'Event Registration'}
                     </h3>
-                    <button onClick={handleClose} className="text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 transition-colors">
-                        <X size={24} />
+                    <button onClick={handleClose} aria-label="Close modal" className="p-1.5 rounded-xl text-slate-300 hover:text-white hover:bg-white/10 transition-colors">
+                        <X size={20} />
                     </button>
                 </div>
 
                 {/* Content */}
-                <div className="p-6 overflow-y-auto custom-scrollbar grow">
+                <div className="p-6 overflow-y-auto grow">
                     {/* Event Summary Card */}
-                    <div className="bg-blue-50 dark:bg-blue-900/20 p-4 rounded-xl mb-6 flex gap-4 items-start">
-                        <div className="bg-blue-100 dark:bg-blue-800 p-2 rounded-lg shrink-0 text-blue-600 dark:text-blue-300">
+                    <div className="bg-light-bg border border-light-border p-4 rounded-2xl mb-6 flex gap-4 items-start">
+                        <div className="bg-navy-900 p-2.5 rounded-xl shrink-0 text-gold-light">
                             <Calendar size={20} />
                         </div>
                         <div>
-                            <h4 className="font-bold text-gray-900 dark:text-white">Alumni Meet 2026</h4>
-                            <div className="text-sm text-gray-600 dark:text-gray-300 mt-1 flex items-center gap-1">
-                                <MapPin size={12} />
-                                <span>Institute of Tool Engineering, Dindigul</span>
+                            <h4 className="font-bold text-navy-900 font-heading">Alumni Meet 2026</h4>
+                            <div className="text-sm text-light-text-secondary mt-1 flex items-center gap-1.5">
+                                <MapPin size={13} className="text-accent shrink-0" />
+                                <span>Dindigul Tool Engineering Alumni Association</span>
                             </div>
-                            <div className="text-sm text-gray-600 dark:text-gray-300 mt-0.5">
+                            <div className="text-xs font-medium text-light-text-muted mt-0.5">
                                 Jan 25, 2026 • 10:00 AM
                             </div>
                         </div>
@@ -279,7 +279,7 @@ const EventRegistrationModal: React.FC<EventRegistrationModalProps> = ({ isOpen,
                                         </div>
                                         <div className="flex justify-between items-center text-sm pt-2 border-t border-gray-200">
                                             <span className="text-gray-500">Amount Paid</span>
-                                            <span className="font-bold text-[#E7A700]">₹{existingRegistration.amount_paid}</span>
+                                            <span className="font-bold text-gold-dark tabular-nums">₹{existingRegistration.amount_paid}</span>
                                         </div>
                                     </div>
 
@@ -314,24 +314,24 @@ const EventRegistrationModal: React.FC<EventRegistrationModalProps> = ({ isOpen,
                                         <button
                                             type="button"
                                             onClick={() => setAttending(true)}
-                                            className={`relative flex flex-col items-center justify-center p-6 rounded-xl border-2 transition-all ${attending === true
-                                                ? 'border-[#E7A700] bg-[#E7A700]/10 text-[#E7A700]'
-                                                : 'border-gray-200 dark:border-gray-700 text-gray-500 hover:border-[#E7A700]/50'
+                                            className={`relative flex flex-col items-center justify-center p-6 rounded-2xl border-2 transition-all ${attending === true
+                                                ? 'border-navy-900 bg-navy-900/5 text-navy-900 shadow-sm'
+                                                : 'border-light-border text-light-text-secondary hover:border-navy-900/40'
                                                 }`}
                                         >
-                                            {attending === true && <div className="absolute top-2 right-2 text-[#E7A700]"><Check size={16} /></div>}
-                                            <Check className={`w-8 h-8 mb-2 ${attending === true ? 'scale-110' : 'opacity-50'}`} />
+                                            {attending === true && <div className="absolute top-2.5 right-2.5 text-gold-dark"><Check size={16} /></div>}
+                                            <Check className={`w-8 h-8 mb-2 ${attending === true ? 'scale-110 text-navy-900' : 'opacity-50'}`} />
                                             <span className="font-bold">Yes, I'll be there</span>
                                         </button>
                                         <button
                                             type="button"
                                             onClick={() => setAttending(false)}
-                                            className={`relative flex flex-col items-center justify-center p-6 rounded-xl border-2 transition-all ${attending === false
-                                                ? 'border-gray-400 bg-gray-100 text-gray-600'
-                                                : 'border-gray-200 dark:border-gray-700 text-gray-500 hover:border-gray-300'
+                                            className={`relative flex flex-col items-center justify-center p-6 rounded-2xl border-2 transition-all ${attending === false
+                                                ? 'border-slate-500 bg-light-surface text-navy-900'
+                                                : 'border-light-border text-light-text-secondary hover:border-slate-400'
                                                 }`}
                                         >
-                                            {attending === false && <div className="absolute top-2 right-2 text-gray-600"><Check size={16} /></div>}
+                                            {attending === false && <div className="absolute top-2.5 right-2.5 text-slate-600"><Check size={16} /></div>}
                                             <X className={`w-8 h-8 mb-2 ${attending === false ? 'scale-110' : 'opacity-50'}`} />
                                             <span className="font-bold">No, can't make it</span>
                                         </button>
@@ -369,7 +369,7 @@ const EventRegistrationModal: React.FC<EventRegistrationModalProps> = ({ isOpen,
                                                 +
                                             </button>
                                         </div>
-                                        <div className="mt-2 text-right text-sm font-bold text-[#E7A700]">
+                                        <div className="mt-2.5 text-right text-sm font-bold text-gold-dark tabular-nums">
                                             Registration Fee: ₹{REGISTRATION_FEE}
                                         </div>
                                     </div>
@@ -397,7 +397,7 @@ const EventRegistrationModal: React.FC<EventRegistrationModalProps> = ({ isOpen,
                                         {/* UPI Payment */}
                                         <div className="mb-6">
                                             <h5 className="font-semibold text-gray-700 dark:text-gray-300 mb-2 flex items-center text-sm">
-                                                <svg className="w-4 h-4 mr-2 text-[#E7A700]" fill="currentColor" viewBox="0 0 20 20">
+                                                <svg className="w-4 h-4 mr-2 text-gold-dark" fill="currentColor" viewBox="0 0 20 20">
                                                     <path d="M4 4a2 2 0 00-2 2v1h16V6a2 2 0 00-2-2H4zM18 9H2v5a2 2 0 002 2h12a2 2 0 002-2V9zM4 13a1 1 0 011-1h1a1 1 0 110 2H5a1 1 0 01-1-1zm5-1a1 1 0 100 2h1a1 1 0 100-2H9z" />
                                                 </svg>
                                                 UPI Payment
@@ -432,7 +432,7 @@ const EventRegistrationModal: React.FC<EventRegistrationModalProps> = ({ isOpen,
                                         {/* Bank Transfer */}
                                         <div>
                                             <h5 className="font-semibold text-gray-700 dark:text-gray-300 mb-2 flex items-center text-sm">
-                                                <svg className="w-4 h-4 mr-2 text-[#E7A700]" fill="currentColor" viewBox="0 20 20">
+                                                <svg className="w-4 h-4 mr-2 text-gold-dark" fill="currentColor" viewBox="0 20 20">
                                                     <path d="M4 4a2 2 0 00-2 2v8a2 2 0 002 2h12a2 2 0 002-2V6a2 2 0 00-2-2H4zm0 2h12v2H4V6zm0 4h12v2H4v-2z" />
                                                 </svg>
                                                 Bank Transfer
@@ -484,7 +484,7 @@ const EventRegistrationModal: React.FC<EventRegistrationModalProps> = ({ isOpen,
                                         <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
                                             Upload Payment Receipt
                                         </label>
-                                        <div className={`relative border-2 border-dashed rounded-xl p-6 text-center transition-all ${receiptFile ? 'border-green-500 bg-green-50/50' : 'border-gray-300 hover:border-[#E7A700]'}`}>
+                                        <div className={`relative border-2 border-dashed rounded-2xl p-6 text-center transition-all ${receiptFile ? 'border-success bg-success-bg/50' : 'border-light-border bg-light-bg hover:border-accent hover:bg-accent-soft/40'}`}>
                                             <input
                                                 type="file"
                                                 accept="image/png, image/jpeg, image/jpg"
@@ -551,7 +551,7 @@ const EventRegistrationModal: React.FC<EventRegistrationModalProps> = ({ isOpen,
                                             </div>
                                             <div className="flex justify-between pt-2 border-t border-gray-200 dark:border-gray-600">
                                                 <span className="text-gray-500">Amount Paid</span>
-                                                <span className="font-bold text-[#E7A700]">₹{successData.amount_paid}</span>
+                                                <span className="font-bold text-gold-dark tabular-nums">₹{successData.amount_paid}</span>
                                             </div>
                                         </div>
                                     )}
@@ -613,7 +613,7 @@ const EventRegistrationModal: React.FC<EventRegistrationModalProps> = ({ isOpen,
                                 <button
                                     onClick={step === 3 || (!attending && step === 1) ? handleSubmit : handleNext}
                                     disabled={loading}
-                                    className={`flex-1 py-3 rounded-xl bg-gradient-to-r from-[#003366] to-[#004080] text-white font-bold shadow-lg hover:shadow-xl transition-all disabled:opacity-50 disabled:cursor-not-allowed flex justify-center items-center gap-2`}
+                                    className="flex-1 py-3 rounded-xl bg-navy-900 hover:bg-navy-800 text-white font-bold shadow-sm hover:shadow-navy transition-all disabled:opacity-50 disabled:cursor-not-allowed flex justify-center items-center gap-2"
                                 >
                                     {loading && <Loader2 className="animate-spin w-5 h-5" />}
                                     {step === 3 || (!attending && step === 1) ? 'Submit' : 'Next'}

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Calendar, CheckCircle, Heart, Loader2, MapPin } from 'lucide-react';
+import { ArrowLeft, Calendar, CheckCircle, Heart, Loader2, MapPin, Sparkles } from 'lucide-react';
 import { Button, Card } from '../ui';
 import DonationPopup from './DonationPopup';
 import type { UserData } from '../../types';
@@ -38,34 +38,50 @@ const AttendeeTable: React.FC<{ alumni: number; family: number | null; total: nu
   <table className="w-full text-left">
     <caption className="sr-only">Attendee summary</caption>
     <tbody>
-      {([['Alumni', alumni], ['Family members', family]] as const).map(([label, value]) => (
+      {([
+        ['Alumni', alumni],
+        ['Family members', family],
+      ] as const).map(([label, value]) => (
         <tr key={label} className="border-b border-light-border">
-          <th scope="row" className="py-3 font-medium text-light-text-secondary">{label}</th>
-          <td className="py-3 text-right font-semibold">{value ?? '–'}</td>
+          <th scope="row" className="py-3 text-sm font-medium text-light-text-secondary">
+            {label}
+          </th>
+          <td className="py-3 text-right font-bold text-navy-900 tabular-nums">{value ?? '–'}</td>
         </tr>
       ))}
       <tr>
-        <th scope="row" className="pt-3 font-bold">Total attendees</th>
-        <td className="pt-3 text-right text-2xl font-bold text-primary">{total ?? '–'}</td>
+        <th scope="row" className="pt-3.5 text-sm font-extrabold text-navy-900">
+          Total attendees
+        </th>
+        <td className="pt-3.5 text-right text-2xl font-extrabold text-navy-900 tabular-nums">
+          {total ?? '–'}
+        </td>
       </tr>
     </tbody>
   </table>
 );
 
 const EventHeader: React.FC<{ event: AlumniEvent }> = ({ event }) => (
-  <div className="rounded-2xl bg-gradient-to-r from-[#003366] to-[#004080] text-white p-6 sm:p-8 shadow-lg">
-    <h1 className="text-3xl font-bold mb-4">{event.title}</h1>
-    <div className="flex flex-col sm:flex-row sm:flex-wrap gap-3 sm:gap-8 font-semibold">
-      <p className="flex items-center gap-2">
-        <Calendar className="w-5 h-5 text-[#FFC833] shrink-0" aria-hidden="true" />
-        {formatEventDate(event.date)}
-      </p>
-      {event.location && (
-        <p className="flex items-center gap-2">
-          <MapPin className="w-5 h-5 text-[#FFC833] shrink-0" aria-hidden="true" />
-          {event.location}
+  <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-navy-900 via-navy-800 to-navy-950 text-white p-6 sm:p-8 shadow-navy border border-navy-700/60">
+    <div className="absolute inset-0 bg-grid-subtle opacity-30 pointer-events-none" aria-hidden="true" />
+    <div className="relative">
+      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-gold/15 border border-gold/40 text-gold-light text-xs font-bold uppercase tracking-[0.12em] mb-3">
+        <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+        Official RSVP
+      </span>
+      <h1 className="text-2xl sm:text-3xl font-extrabold font-heading mb-4">{event.title}</h1>
+      <div className="flex flex-col sm:flex-row sm:flex-wrap gap-3 font-semibold text-sm">
+        <p className="flex items-center gap-2 bg-white/10 border border-white/15 px-3.5 py-2 rounded-xl">
+          <Calendar className="w-4 h-4 text-gold-light shrink-0" aria-hidden="true" />
+          {formatEventDate(event.date)}
         </p>
-      )}
+        {event.location && (
+          <p className="flex items-center gap-2 bg-white/10 border border-white/15 px-3.5 py-2 rounded-xl">
+            <MapPin className="w-4 h-4 text-gold-light shrink-0" aria-hidden="true" />
+            {event.location}
+          </p>
+        )}
+      </div>
     </div>
   </div>
 );
@@ -86,14 +102,14 @@ const SavedRegistration: React.FC<{
   }, [justSaved]);
 
   return (
-    <Card>
-      <div className="flex items-start gap-3 mb-6">
-        <CheckCircle className="w-7 h-7 text-primary shrink-0" aria-hidden="true" />
+    <Card padding="lg">
+      <div className="flex items-start gap-3.5 mb-6 p-4 rounded-2xl bg-success-bg border border-success-border">
+        <CheckCircle className="w-6 h-6 text-success shrink-0 mt-0.5" aria-hidden="true" />
         <div>
-          <h2 ref={headingRef} tabIndex={-1} className="text-xl font-bold focus:outline-none">
+          <h2 ref={headingRef} tabIndex={-1} className="text-lg sm:text-xl font-bold text-success-text font-heading focus:outline-none">
             {!justSaved ? 'Your registration' : isAttending ? 'Registration successful' : 'Response saved'}
           </h2>
-          <p className="text-light-text-secondary mt-1">
+          <p className="text-sm text-success-text/90 mt-0.5">
             {isAttending
               ? `See you at ${event.location || event.title} on ${formatEventDate(event.date)}.`
               : `Thank you for letting us know. We will miss you at ${event.title}.`}
@@ -101,27 +117,31 @@ const SavedRegistration: React.FC<{
         </div>
       </div>
 
-      <p className="text-sm text-light-text-secondary">Your response</p>
-      <p className="font-semibold mb-4">{ATTENDANCE_LABELS[registration.attendance_status]}</p>
-      <AttendeeTable
-        alumni={isAttending ? 1 : 0}
-        family={registration.family_member_count}
-        total={registration.total_participants}
-      />
+      <p className="text-xs font-bold uppercase tracking-wider text-light-text-muted">Your response</p>
+      <p className="font-bold text-navy-900 mb-5 mt-1">{ATTENDANCE_LABELS[registration.attendance_status]}</p>
+      <div className="bg-light-bg border border-light-border rounded-2xl p-5">
+        <AttendeeTable
+          alumni={isAttending ? 1 : 0}
+          family={registration.family_member_count}
+          total={registration.total_participants}
+        />
+      </div>
       {isAttending && (
-        <p className="mt-4">
+        <p className="mt-4 text-sm">
           <span className="text-light-text-secondary">T-shirt size: </span>
           {registration.tshirt_size ? (
-            <span className="font-semibold">{registration.tshirt_size}</span>
+            <span className="inline-block ml-1 px-2.5 py-0.5 rounded-full bg-gold-soft border border-gold/40 font-bold text-gold-dark">
+              {registration.tshirt_size}
+            </span>
           ) : (
-            <span className="font-semibold text-error-light">
+            <span className="font-semibold text-error-text">
               Not chosen yet.{isOpen ? ' Select Update response to add it.' : ''}
             </span>
           )}
         </p>
       )}
 
-      <p className="text-sm text-light-text-secondary mt-6">
+      <p className="text-xs text-light-text-muted mt-6 leading-relaxed">
         Last updated {formatDateTime(registration.updated_at)}.{' '}
         {!isOpen
           ? 'Registration has closed, so this response can no longer be changed.'
@@ -130,8 +150,14 @@ const SavedRegistration: React.FC<{
             : 'You can change your response until the event.'}
       </p>
       <div className="flex flex-col sm:flex-row gap-3 mt-6">
-        {isOpen && <Button size="lg" onClick={onEdit}>Update response</Button>}
-        <Button size="lg" variant="outline" onClick={onBack}>Go back</Button>
+        {isOpen && (
+          <Button size="lg" onClick={onEdit}>
+            Update response
+          </Button>
+        )}
+        <Button size="lg" variant="outline" onClick={onBack}>
+          Go back
+        </Button>
       </div>
     </Card>
   );
@@ -146,7 +172,7 @@ const RegistrationFormCard: React.FC<{
 }> = ({ userData, sessionEmail, registration, onSaved, onCancel }) => {
   const [status, setStatus] = useState<AttendanceStatus | null>(registration?.attendance_status ?? null);
   const [familyInput, setFamilyInput] = useState(
-    registration?.family_member_count ? String(registration.family_member_count) : '',
+    registration?.family_member_count ? String(registration.family_member_count) : ''
   );
   const [tshirtSize, setTshirtSize] = useState<TshirtSize | null>(registration?.tshirt_size ?? null);
   const [statusError, setStatusError] = useState('');
@@ -155,7 +181,7 @@ const RegistrationFormCard: React.FC<{
   const tshirtRef = useRef<HTMLFieldSetElement>(null);
   const [submitError, setSubmitError] = useState('');
   const [saving, setSaving] = useState(false);
-  const submittingRef = useRef(false); // Blocks a second submit before re-render.
+  const submittingRef = useRef(false);
   const familyRef = useRef<HTMLInputElement>(null);
 
   const withFamily = status === 'attending_with_family';
@@ -202,13 +228,15 @@ const RegistrationFormCard: React.FC<{
     submittingRef.current = true;
     setSaving(true);
     try {
-      onSaved(await saveRegistration(
-        userData.id,
-        userData.alumniId,
-        status,
-        familyCount,
-        isAttending ? tshirtSize : null,
-      ));
+      onSaved(
+        await saveRegistration(
+          userData.id,
+          userData.alumniId,
+          status,
+          familyCount,
+          isAttending ? tshirtSize : null
+        )
+      );
     } catch (err) {
       setSubmitError((err as Error).message);
       setSaving(false);
@@ -218,58 +246,75 @@ const RegistrationFormCard: React.FC<{
   };
 
   return (
-    <Card>
+    <Card padding="lg">
       <form onSubmit={handleSubmit} noValidate className="space-y-8">
         <section aria-labelledby="alumni-details">
-          <h2 id="alumni-details" className="text-xl font-bold mb-4">Your details</h2>
-          <dl className="grid sm:grid-cols-3 gap-4">
+          <h2 id="alumni-details" className="text-lg font-bold text-navy-900 font-heading mb-4">
+            Your details
+          </h2>
+          <dl className="grid sm:grid-cols-3 gap-4 p-4 rounded-2xl bg-light-bg border border-light-border">
             {details.map(([label, value]) => (
               <div key={label} className="min-w-0">
-                <dt className="text-sm text-light-text-secondary">{label}</dt>
-                <dd className="font-semibold break-words">{value || 'Not in your profile'}</dd>
+                <dt className="text-xs font-semibold uppercase tracking-wider text-light-text-muted">{label}</dt>
+                <dd className="text-sm font-bold text-navy-900 break-words mt-1">
+                  {value || 'Not in your profile'}
+                </dd>
               </div>
             ))}
           </dl>
           {(!name || !email) && (
-            <p className="text-sm text-light-text-secondary mt-3">
+            <p className="text-xs text-light-text-muted mt-3">
               You can still register. Please complete your profile from the dashboard so organizers can identify you.
             </p>
           )}
         </section>
 
         <fieldset disabled={saving} aria-describedby={statusError ? 'attendance-error' : undefined}>
-          <legend className="text-xl font-bold mb-4">Will you be attending ALUMNI MEET 2027?</legend>
+          <legend className="text-lg font-bold text-navy-900 font-heading mb-4">
+            Will you be attending ALUMNI MEET 2027?
+          </legend>
           <div className="space-y-3">
-            {(Object.keys(ATTENDANCE_LABELS) as AttendanceStatus[]).map(option => (
-              <label
-                key={option}
-                className={`flex items-center gap-3 p-4 rounded-lg border-2 cursor-pointer transition-colors focus-within:ring-2 focus-within:ring-primary focus-within:ring-offset-2 ${
-                  status === option ? 'border-primary bg-primary/5' : 'border-light-border hover:border-primary/50'
-                }`}
-              >
-                <input
-                  type="radio"
-                  name="attendance"
-                  value={option}
-                  checked={status === option}
-                  onChange={() => selectStatus(option)}
-                  className="w-5 h-5 accent-[#0A8754] shrink-0"
-                />
-                <span className="font-medium">{ATTENDANCE_LABELS[option]}</span>
-              </label>
-            ))}
+            {(Object.keys(ATTENDANCE_LABELS) as AttendanceStatus[]).map((option) => {
+              const checked = status === option;
+              return (
+                <label
+                  key={option}
+                  className={`flex items-center gap-3.5 p-4 rounded-xl border-2 cursor-pointer transition-all focus-within:ring-2 focus-within:ring-accent focus-within:ring-offset-2 ${
+                    checked
+                      ? 'border-navy-900 bg-navy-900/5 shadow-sm'
+                      : 'border-light-border bg-white hover:border-navy-900/35'
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name="attendance"
+                    value={option}
+                    checked={checked}
+                    onChange={() => selectStatus(option)}
+                    className="w-4.5 h-4.5 accent-[#0B1F3A] shrink-0"
+                  />
+                  <span className={`font-semibold text-sm sm:text-base ${checked ? 'text-navy-900' : 'text-light-text-primary'}`}>
+                    {ATTENDANCE_LABELS[option]}
+                  </span>
+                </label>
+              );
+            })}
           </div>
           {statusError && (
-            <p id="attendance-error" role="alert" className="text-error-light text-sm mt-2">{statusError}</p>
+            <p id="attendance-error" role="alert" className="text-error-text text-sm font-medium mt-2">
+              {statusError}
+            </p>
           )}
         </fieldset>
 
         {withFamily && (
           <div>
-            <label htmlFor="family-count" className="block font-bold mb-1">
+            <label htmlFor="family-count" className="block text-sm font-bold text-navy-900 mb-1">
               Number of accompanying family members
             </label>
-            <p id="family-hint" className="text-sm text-light-text-secondary mb-2">Do not count yourself.</p>
+            <p id="family-hint" className="text-xs text-light-text-muted mb-2.5">
+              Do not count yourself.
+            </p>
             <input
               ref={familyRef}
               id="family-count"
@@ -278,7 +323,7 @@ const RegistrationFormCard: React.FC<{
               autoComplete="off"
               value={familyInput}
               disabled={saving}
-              onChange={e => {
+              onChange={(e) => {
                 setFamilyInput(e.target.value);
                 setFamilyError('');
               }}
@@ -287,10 +332,12 @@ const RegistrationFormCard: React.FC<{
               }}
               aria-invalid={!!familyError}
               aria-describedby={familyError ? 'family-hint family-error' : 'family-hint'}
-              className="w-28 px-4 py-3 text-lg font-semibold bg-white border border-gray-400 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary"
+              className="w-28 px-4 py-3 text-lg font-bold text-navy-900 tabular-nums bg-light-bg border border-light-border rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-accent"
             />
             {familyError && (
-              <p id="family-error" role="alert" className="text-error-light text-sm mt-2">{familyError}</p>
+              <p id="family-error" role="alert" className="text-error-text text-sm font-medium mt-2">
+                {familyError}
+              </p>
             )}
           </div>
         )}
@@ -301,60 +348,70 @@ const RegistrationFormCard: React.FC<{
             disabled={saving}
             aria-describedby={tshirtError ? 'tshirt-hint tshirt-error' : 'tshirt-hint'}
           >
-            <legend className="font-bold mb-1">Your T-shirt size</legend>
-            <p id="tshirt-hint" className="text-sm text-light-text-secondary mb-3">
+            <legend className="text-sm font-bold text-navy-900 mb-1">Your T-shirt size</legend>
+            <p id="tshirt-hint" className="text-xs text-light-text-muted mb-3">
               Each attending alumnus gets one ALUMNI MEET 2027 T-shirt.
             </p>
-            <div className="flex flex-wrap gap-3">
-              {TSHIRT_SIZES.map(size => (
-                <label
-                  key={size}
-                  className={`flex items-center justify-center min-w-[4rem] px-4 py-3 rounded-lg border-2 cursor-pointer font-semibold transition-colors focus-within:ring-2 focus-within:ring-primary focus-within:ring-offset-2 ${
-                    tshirtSize === size ? 'border-primary bg-primary/5 text-primary' : 'border-light-border hover:border-primary/50'
-                  }`}
-                >
-                  <input
-                    type="radio"
-                    name="tshirt-size"
-                    value={size}
-                    checked={tshirtSize === size}
-                    onChange={() => {
-                      setTshirtSize(size);
-                      setTshirtError('');
-                    }}
-                    className="sr-only"
-                  />
-                  {size}
-                </label>
-              ))}
+            <div className="flex flex-wrap gap-2.5">
+              {TSHIRT_SIZES.map((size) => {
+                const active = tshirtSize === size;
+                return (
+                  <label
+                    key={size}
+                    className={`flex items-center justify-center min-w-[4.25rem] px-4 py-3 rounded-xl border-2 cursor-pointer font-bold text-sm transition-all focus-within:ring-2 focus-within:ring-accent focus-within:ring-offset-2 ${
+                      active
+                        ? 'border-gold bg-navy-900 text-gold-light shadow-sm'
+                        : 'border-light-border bg-white text-navy-900 hover:border-navy-900/40'
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="tshirt-size"
+                      value={size}
+                      checked={active}
+                      onChange={() => {
+                        setTshirtSize(size);
+                        setTshirtError('');
+                      }}
+                      className="sr-only"
+                    />
+                    {size}
+                  </label>
+                );
+              })}
             </div>
             {tshirtError && (
-              <p id="tshirt-error" role="alert" className="text-error-light text-sm mt-2">{tshirtError}</p>
+              <p id="tshirt-error" role="alert" className="text-error-text text-sm font-medium mt-2">
+                {tshirtError}
+              </p>
             )}
           </fieldset>
         )}
 
         {status && (
-          <section aria-labelledby="summary-title" aria-live="polite" className="bg-gray-50 rounded-lg p-5">
-            <h2 id="summary-title" className="font-bold mb-1">Summary</h2>
+          <section aria-labelledby="summary-title" aria-live="polite" className="bg-light-bg border border-light-border rounded-2xl p-5">
+            <h2 id="summary-title" className="font-bold text-sm text-navy-900 font-heading mb-1">
+              Summary
+            </h2>
             <AttendeeTable alumni={status === 'not_attending' ? 0 : 1} family={familyCount} total={total} />
           </section>
         )}
 
         {submitError && (
-          <p role="alert" className="p-4 rounded-lg bg-red-50 border border-red-200 text-red-800">{submitError}</p>
+          <p role="alert" className="p-4 rounded-xl bg-error-bg border border-error-border text-error-text text-sm">
+            {submitError}
+          </p>
         )}
 
         <div className="flex flex-col sm:flex-row gap-3">
-          <Button
-            type="submit"
-            size="lg"
-            disabled={saving}
-            icon={saving ? <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" /> : undefined}
-          >
+          <Button type="submit" size="lg" loading={saving}>
             {saving ? 'Saving...' : registration ? 'Save changes' : 'Submit registration'}
           </Button>
-          {onCancel && <Button size="lg" variant="outline" onClick={onCancel} disabled={saving}>Cancel</Button>}
+          {onCancel && (
+            <Button size="lg" variant="outline" onClick={onCancel} disabled={saving}>
+              Cancel
+            </Button>
+          )}
         </div>
       </form>
     </Card>
@@ -374,8 +431,8 @@ const EventRegistrationPage: React.FC<EventRegistrationPageProps> = ({ userData,
   const renderBody = () => {
     if (loading) {
       return (
-        <p role="status" className="flex items-center justify-center gap-3 py-16 text-light-text-secondary">
-          <Loader2 className="w-6 h-6 animate-spin text-primary" aria-hidden="true" />
+        <p role="status" className="flex items-center justify-center gap-3 py-16 text-light-text-secondary text-sm">
+          <Loader2 className="w-6 h-6 animate-spin text-accent" aria-hidden="true" />
           Loading event details...
         </p>
       );
@@ -383,13 +440,19 @@ const EventRegistrationPage: React.FC<EventRegistrationPageProps> = ({ userData,
     if (error) {
       return (
         <Card>
-          <p role="alert" className="mb-4">{error}</p>
+          <p role="alert" className="mb-4 text-error-text text-sm">
+            {error}
+          </p>
           <Button onClick={reload}>Try again</Button>
         </Card>
       );
     }
     if (!event) {
-      return <Card><p>Registration for this event is not available right now.</p></Card>;
+      return (
+        <Card>
+          <p className="text-light-text-secondary">Registration for this event is not available right now.</p>
+        </Card>
+      );
     }
 
     let content: React.ReactNode;
@@ -406,8 +469,8 @@ const EventRegistrationPage: React.FC<EventRegistrationPageProps> = ({ userData,
     } else if (!registration && !isRegistrationOpen(event)) {
       content = (
         <Card>
-          <h2 className="text-xl font-bold mb-2">Registration is closed</h2>
-          <p className="text-light-text-secondary">
+          <h2 className="text-xl font-bold text-navy-900 font-heading mb-2">Registration is closed</h2>
+          <p className="text-light-text-secondary text-sm">
             {event.registration_deadline
               ? `The deadline was ${formatDateTime(event.registration_deadline)}.`
               : 'This event has already taken place.'}
@@ -420,7 +483,7 @@ const EventRegistrationPage: React.FC<EventRegistrationPageProps> = ({ userData,
           userData={userData}
           sessionEmail={sessionEmail}
           registration={registration}
-          onSaved={saved => {
+          onSaved={(saved) => {
             setRegistration(saved);
             setJustSaved(true);
             setEditing(false);
@@ -438,17 +501,17 @@ const EventRegistrationPage: React.FC<EventRegistrationPageProps> = ({ userData,
           <Card>
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div>
-                <h2 className="text-xl font-bold mb-1">Support the meet (optional)</h2>
-                <p className="text-light-text-secondary">
+                <h2 className="text-lg font-bold text-navy-900 font-heading mb-1">Support the meet (optional)</h2>
+                <p className="text-sm text-light-text-secondary">
                   You can donate any amount by UPI or bank transfer. You do not need to donate to register.
                 </p>
               </div>
               <Button
-                variant="outline"
+                variant="gold"
                 size="lg"
                 className="shrink-0"
                 onClick={() => setIsDonationOpen(true)}
-                icon={<Heart className="w-5 h-5" aria-hidden="true" />}
+                icon={<Heart className="w-4 h-4" aria-hidden="true" />}
               >
                 Donate
               </Button>
@@ -461,11 +524,11 @@ const EventRegistrationPage: React.FC<EventRegistrationPageProps> = ({ userData,
   };
 
   return (
-    <div className="max-w-3xl mx-auto pb-16 text-light-text-primary">
+    <div className="max-w-3xl mx-auto pb-12 text-light-text-primary">
       <button
         type="button"
         onClick={onBack}
-        className="inline-flex items-center gap-2 mb-4 py-2 font-medium text-light-text-secondary hover:text-primary"
+        className="inline-flex items-center gap-2 mb-5 py-2 px-3 -ml-3 rounded-xl text-sm font-semibold text-light-text-secondary hover:text-navy-900 hover:bg-light-surface transition-colors"
       >
         <ArrowLeft className="w-4 h-4" aria-hidden="true" />
         Back

@@ -38,7 +38,7 @@ const mockEvents: Event[] = [
     id: 'alumni-meet-2026',
     title: 'Alumni Meet 2026',
     date: '2026-01-25',
-    location: 'Institute of Tool Engineering, Dindigul',
+    location: 'Dindigul Tool Engineering Alumni Association',
     description: 'Join us for a day of nostalgia, networking, and celebration.',
   },
 ];
@@ -484,14 +484,14 @@ const Dashboard: React.FC<DashboardProps> = ({ userData, onLogout, onUserDataUpd
             {/* My E-Vouchers - Show only if exists */}
             {/* My E-Vouchers - Show only if exists */}
             {vouchers.length > 0 && (
-              <div className="animate-fade-in-up">
-                <h3 className="text-lg font-bold text-gray-800 dark:text-white mb-4 flex items-center gap-2">
-                  <span className="w-1 h-6 bg-green-500 rounded-full"></span>
+              <div className="animate-fade-in">
+                <h3 className="text-lg font-bold text-navy-900 font-heading mb-4 flex items-center gap-2.5">
+                  <span className="w-1.5 h-6 bg-gradient-to-b from-gold to-gold-dark rounded-full" />
                   Payment Receipts
                 </h3>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
                   {vouchers.map(v => (
-                    <div key={v.id} onClick={() => setSelectedInvoice(v)} className="cursor-pointer transition-transform hover:scale-105" title="Click to view Invoice">
+                    <div key={v.id} onClick={() => setSelectedInvoice(v)} className="cursor-pointer transition-transform hover:-translate-y-0.5" title="Click to view Invoice">
                       <VoucherCard voucher={v} />
                     </div>
                   ))}
@@ -519,18 +519,18 @@ const Dashboard: React.FC<DashboardProps> = ({ userData, onLogout, onUserDataUpd
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ duration: 0.4 }}
               >
-                <div className="bg-white rounded-xl shadow-sm border border-light-border p-6 overflow-hidden">
+                <div className="bg-white rounded-2xl shadow-card border border-light-border p-6 overflow-hidden">
                   <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-6">
                     <div>
-                      <h2 className="text-xl font-bold text-gray-900 flex items-center gap-2">
-                        <Heart className="w-5 h-5 text-red-500 fill-current" />
+                      <h2 className="text-xl font-bold text-navy-900 font-heading flex items-center gap-2">
+                        <Heart className="w-5 h-5 text-gold-dark" />
                         My Contributions
                       </h2>
-                      <p className="text-sm text-gray-500 mt-1">Thank you for supporting our alumni community.</p>
+                      <p className="text-sm text-light-text-secondary mt-1">Thank you for supporting our alumni community.</p>
                     </div>
                     <button
                       onClick={() => canDonate ? setIsDonationOpen(true) : handleSponsorClick('alumni-meet-2026')}
-                      className="w-full md:w-auto px-4 py-2 bg-red-50 text-red-600 rounded-lg hover:bg-red-100 transition-colors font-medium text-sm flex items-center justify-center gap-2"
+                      className="w-full md:w-auto px-4 py-2.5 bg-gold-soft border border-gold/40 text-gold-dark rounded-xl hover:bg-gold/20 transition-colors font-semibold text-sm flex items-center justify-center gap-2"
                     >
                       <Heart className="w-4 h-4" />
                       {canDonate ? 'Donate' : 'Sponsor More'}
@@ -538,41 +538,41 @@ const Dashboard: React.FC<DashboardProps> = ({ userData, onLogout, onUserDataUpd
                   </div>
 
                   {/* Desktop Table View */}
-                  <div className="hidden md:block overflow-x-auto">
-                    <table className="min-w-full divide-y divide-gray-200 border border-gray-100 rounded-lg overflow-hidden">
-                      <thead className="bg-gray-50">
+                  <div className="hidden md:block overflow-x-auto rounded-xl border border-light-border">
+                    <table className="min-w-full divide-y divide-light-border">
+                      <thead className="bg-light-bg">
                         <tr>
-                          <th scope="col" className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                          <th scope="col" className="px-6 py-3.5 text-left text-xs font-bold text-light-text-muted uppercase tracking-wider">
                             Event
                           </th>
-                          <th scope="col" className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                          <th scope="col" className="px-6 py-3.5 text-left text-xs font-bold text-light-text-muted uppercase tracking-wider">
                             Date
                           </th>
-                          <th scope="col" className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                          <th scope="col" className="px-6 py-3.5 text-left text-xs font-bold text-light-text-muted uppercase tracking-wider">
                             Amount
                           </th>
-                          <th scope="col" className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                          <th scope="col" className="px-6 py-3.5 text-left text-xs font-bold text-light-text-muted uppercase tracking-wider">
                             Status
                           </th>
                         </tr>
                       </thead>
-                      <tbody className="bg-white divide-y divide-gray-200">
+                      <tbody className="bg-white divide-y divide-light-border">
                         {sponsorships.map((sponsor) => (
-                          <tr key={sponsor.id} className="hover:bg-gray-50 transition-colors">
-                            <td className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">
+                          <tr key={sponsor.id} className="hover:bg-light-bg/70 transition-colors">
+                            <td className="px-6 py-4 whitespace-nowrap text-sm font-semibold text-navy-900">
                               {getContributionEventTitle(sponsor.event_id)}
                             </td>
-                            <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
+                            <td className="px-6 py-4 whitespace-nowrap text-sm text-light-text-secondary tabular-nums">
                               {new Date(sponsor.created_at).toLocaleDateString()}
                             </td>
-                            <td className="px-6 py-4 whitespace-nowrap text-sm font-bold text-gray-900">
+                            <td className="px-6 py-4 whitespace-nowrap text-sm font-extrabold text-navy-900 tabular-nums">
                               ₹{sponsor.amount}
                             </td>
                             <td className="px-6 py-4 whitespace-nowrap">
-                              <span className={`px-2 inline-flex text-xs leading-5 font-semibold rounded-full 
-                                ${sponsor.status === 'approved' ? 'bg-green-100 text-green-800' :
-                                  sponsor.status === 'rejected' ? 'bg-red-100 text-red-800' :
-                                    'bg-yellow-100 text-yellow-800'}`}>
+                              <span className={`px-2.5 py-1 inline-flex text-xs font-semibold rounded-full border
+                                ${sponsor.status === 'approved' ? 'bg-success-bg text-success-text border-success-border' :
+                                  sponsor.status === 'rejected' ? 'bg-error-bg text-error-text border-error-border' :
+                                    'bg-warning-bg text-warning-text border-warning-border'}`}>
                                 {sponsor.status ? sponsor.status.charAt(0).toUpperCase() + sponsor.status.slice(1) : 'Pending'}
                               </span>
                             </td>
@@ -583,25 +583,25 @@ const Dashboard: React.FC<DashboardProps> = ({ userData, onLogout, onUserDataUpd
                   </div>
 
                   {/* Mobile Card View */}
-                  <div className="md:hidden space-y-4">
+                  <div className="md:hidden space-y-3">
                     {sponsorships.map((sponsor) => (
-                      <div key={sponsor.id} className="border border-gray-100 rounded-lg p-4 bg-gray-50">
-                        <div className="flex justify-between items-start mb-2">
-                          <h4 className="font-semibold text-gray-900 text-sm">
+                      <div key={sponsor.id} className="border border-light-border rounded-xl p-4 bg-light-bg">
+                        <div className="flex justify-between items-start gap-2 mb-2">
+                          <h4 className="font-bold text-navy-900 text-sm">
                             {getContributionEventTitle(sponsor.event_id)}
                           </h4>
-                          <span className={`px-2 py-0.5 rounded-full text-xs font-medium uppercase tracking-wide 
-                              ${sponsor.status === 'approved' ? 'bg-green-100 text-green-800' :
-                              sponsor.status === 'rejected' ? 'bg-red-100 text-red-800' :
-                                'bg-yellow-100 text-yellow-800'}`}>
+                          <span className={`px-2.5 py-0.5 rounded-full text-xs font-semibold border
+                              ${sponsor.status === 'approved' ? 'bg-success-bg text-success-text border-success-border' :
+                              sponsor.status === 'rejected' ? 'bg-error-bg text-error-text border-error-border' :
+                                'bg-warning-bg text-warning-text border-warning-border'}`}>
                             {sponsor.status}
                           </span>
                         </div>
                         <div className="flex justify-between items-end">
-                          <div className="text-xs text-gray-500">
+                          <div className="text-xs text-light-text-muted tabular-nums">
                             {new Date(sponsor.created_at).toLocaleDateString()}
                           </div>
-                          <div className="text-xl font-bold text-gray-900">
+                          <div className="text-xl font-extrabold text-navy-900 tabular-nums">
                             ₹{sponsor.amount}
                           </div>
                         </div>
@@ -633,16 +633,16 @@ const Dashboard: React.FC<DashboardProps> = ({ userData, onLogout, onUserDataUpd
             className="space-y-8"
           >
             <div>
-              <h1 className="text-3xl font-bold text-light-text-primary">Events</h1>
-              <p className="text-light-text-secondary mt-1">
-                Stay connected with your alumni network through events
+              <h1 className="text-2xl sm:text-3xl font-extrabold text-navy-900 font-heading">Events</h1>
+              <p className="text-sm sm:text-base text-light-text-secondary mt-1">
+                Stay connected with your alumni network through reunions and gatherings
               </p>
             </div>
 
             {/* Upcoming Events */}
             <div>
-              <h2 className="text-xl font-bold text-light-text-primary mb-4 flex items-center gap-2">
-                <span className="w-2 h-2 bg-green-500 rounded-full animate-pulse"></span>
+              <h2 className="text-lg font-bold text-navy-900 font-heading mb-4 flex items-center gap-2.5">
+                <span className="w-2.5 h-2.5 bg-success rounded-full animate-pulse" />
                 Upcoming Events
               </h2>
               {alumniMeetAnnouncement && <div className="mb-6">{alumniMeetAnnouncement}</div>}
@@ -650,34 +650,33 @@ const Dashboard: React.FC<DashboardProps> = ({ userData, onLogout, onUserDataUpd
                 {events.filter(e => new Date(e.date) >= new Date()).map((event) => (
                   <motion.div
                     key={event.id}
-                    whileHover={{ scale: 1.02 }}
-                    className="bg-light-card rounded-xl shadow-sm border border-light-border overflow-hidden"
+                    whileHover={{ y: -2 }}
+                    className="bg-white rounded-2xl shadow-card border border-light-border overflow-hidden hover:shadow-card-hover transition-shadow"
                   >
-                    <div className="bg-gradient-to-r from-[#003366] to-[#004080] p-4 text-white">
-                      <div className="text-3xl font-bold">{new Date(event.date).getDate()}</div>
-                      <div className="text-sm opacity-90">
+                    <div className="bg-gradient-to-r from-navy-900 to-navy-800 p-5 text-white border-b border-gold/40">
+                      <div className="text-3xl font-extrabold font-heading tabular-nums">{new Date(event.date).getDate()}</div>
+                      <div className="text-xs font-semibold text-gold-light uppercase tracking-wider mt-0.5">
                         {new Date(event.date).toLocaleString('default', { month: 'long', year: 'numeric' })}
                       </div>
                     </div>
                     <div className="p-5">
-                      <h3 className="text-lg font-bold text-light-text-primary mb-2">{event.title}</h3>
+                      <h3 className="text-lg font-bold text-navy-900 font-heading mb-2">{event.title}</h3>
                       <p className="text-sm text-light-text-secondary mb-3">{event.description}</p>
-                      <div className="flex items-center gap-2 text-sm text-light-text-secondary mb-4">
-                        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <div className="flex items-center gap-2 text-xs sm:text-sm text-light-text-secondary mb-4">
+                        <svg className="w-4 h-4 text-accent shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z" />
                           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 11a3 3 0 11-6 0 3 3 0 016 0z" />
                         </svg>
                         {event.location}
                       </div>
 
-                      {/* Add Status Badge logic here for Events Tab too if needed, or reuse component logic */}
                       {event.registrationStatus === 'approved' && (
-                        <div className="mb-4 inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-800 border border-green-200">
+                        <div className="mb-4 inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-success-bg text-success-text border border-success-border">
                           Registered
                         </div>
                       )}
                       {event.registrationStatus === 'pending' && (
-                        <div className="mb-4 inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-yellow-100 text-yellow-800 border border-yellow-200">
+                        <div className="mb-4 inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-warning-bg text-warning-text border border-warning-border">
                           Pending Approval
                         </div>
                       )}
@@ -687,9 +686,9 @@ const Dashboard: React.FC<DashboardProps> = ({ userData, onLogout, onUserDataUpd
                           setSelectedEventId(event.id);
                           setIsEventModalOpen(true);
                         }}
-                        className={`w-full py-3 rounded-lg font-bold transition-all ${event.registrationStatus
-                          ? 'bg-transparent border border-gray-300 text-gray-700 hover:bg-gray-50'
-                          : 'bg-gradient-to-r from-[#E7A700] to-[#FFB800] text-white hover:shadow-lg'
+                        className={`w-full py-3 rounded-xl font-bold text-sm transition-all ${event.registrationStatus
+                          ? 'bg-light-bg border border-light-border text-navy-900 hover:bg-light-surface'
+                          : 'bg-gold-light text-navy-950 hover:bg-gold shadow-sm'
                           }`}
                       >
                         {event.registrationStatus ? 'View Details' : 'Register Now'}
@@ -698,7 +697,7 @@ const Dashboard: React.FC<DashboardProps> = ({ userData, onLogout, onUserDataUpd
                   </motion.div>
                 ))}
                 {!alumniMeet && events.filter(e => new Date(e.date) >= new Date()).length === 0 && (
-                  <div className="col-span-full bg-light-card rounded-xl shadow-sm border border-light-border p-8 text-center">
+                  <div className="col-span-full bg-white rounded-2xl shadow-card border border-light-border p-8 text-center">
                     <p className="text-light-text-secondary">No upcoming events at this time.</p>
                   </div>
                 )}
@@ -707,40 +706,40 @@ const Dashboard: React.FC<DashboardProps> = ({ userData, onLogout, onUserDataUpd
 
             {/* Past Events */}
             <div>
-              <h2 className="text-xl font-bold text-light-text-primary mb-4 flex items-center gap-2">
-                <span className="w-2 h-2 bg-gray-400 rounded-full"></span>
+              <h2 className="text-lg font-bold text-navy-900 font-heading mb-4 flex items-center gap-2.5">
+                <span className="w-2.5 h-2.5 bg-slate-400 rounded-full" />
                 Past Events
               </h2>
               <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
                 {events.filter(e => new Date(e.date) < new Date()).map((event) => (
                   <motion.div
                     key={event.id}
-                    className="bg-light-card rounded-xl shadow-sm border border-light-border overflow-hidden opacity-75"
+                    className="bg-white rounded-2xl shadow-card border border-light-border overflow-hidden opacity-85"
                   >
-                    <div className="bg-gray-400 p-4 text-white">
-                      <div className="text-3xl font-bold">{new Date(event.date).getDate()}</div>
-                      <div className="text-sm opacity-90">
+                    <div className="bg-slate-600 p-5 text-white">
+                      <div className="text-3xl font-extrabold font-heading tabular-nums">{new Date(event.date).getDate()}</div>
+                      <div className="text-xs font-semibold uppercase tracking-wider opacity-90 mt-0.5">
                         {new Date(event.date).toLocaleString('default', { month: 'long', year: 'numeric' })}
                       </div>
                     </div>
                     <div className="p-5">
-                      <h3 className="text-lg font-bold text-light-text-primary mb-2">{event.title}</h3>
+                      <h3 className="text-lg font-bold text-navy-900 font-heading mb-2">{event.title}</h3>
                       <p className="text-sm text-light-text-secondary mb-3">{event.description}</p>
-                      <div className="flex items-center gap-2 text-sm text-light-text-secondary">
-                        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <div className="flex items-center gap-2 text-xs sm:text-sm text-light-text-secondary">
+                        <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z" />
                           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 11a3 3 0 11-6 0 3 3 0 016 0z" />
                         </svg>
                         {event.location}
                       </div>
-                      <div className="mt-4 py-2 text-center text-sm text-gray-500 border-t border-light-border">
+                      <div className="mt-4 pt-3 text-center text-xs font-semibold text-light-text-muted border-t border-light-border">
                         Event Completed
                       </div>
                     </div>
                   </motion.div>
                 ))}
                 {events.filter(e => new Date(e.date) < new Date()).length === 0 && (
-                  <div className="col-span-full bg-light-card rounded-xl shadow-sm border border-light-border p-8 text-center">
+                  <div className="col-span-full bg-white rounded-2xl shadow-card border border-light-border p-8 text-center">
                     <p className="text-light-text-secondary">No past events to display.</p>
                   </div>
                 )}
@@ -780,16 +779,19 @@ const Dashboard: React.FC<DashboardProps> = ({ userData, onLogout, onUserDataUpd
         onHomeClick={onHomeClick}
       />
 
-      <main className="flex-grow pt-24 pb-8 px-4 sm:px-6 lg:px-8">
+      <main className="flex-grow pt-24 pb-12 px-4 sm:px-6 lg:px-8">
         <div className="max-w-7xl mx-auto w-full">
           {activeTab === 'dashboard' && !isEditingProfile && (
             <motion.div
               initial={{ opacity: 0, y: -10 }}
               animate={{ opacity: 1, y: 0 }}
-              className="mb-8"
+              className="mb-7"
             >
-              <h1 className="text-3xl font-bold text-light-text-primary">Dashboard</h1>
-              <p className="text-light-text-secondary mt-1">
+              <p className="text-xs font-bold uppercase tracking-[0.12em] text-gold-dark mb-1">
+                Member Portal
+              </p>
+              <h1 className="text-2xl sm:text-3xl font-extrabold text-navy-900 font-heading">Dashboard</h1>
+              <p className="text-sm sm:text-base text-light-text-secondary mt-1">
                 Welcome back! Here's what's happening with your alumni network.
               </p>
             </motion.div>
@@ -835,7 +837,7 @@ const Dashboard: React.FC<DashboardProps> = ({ userData, onLogout, onUserDataUpd
         onClose={() => setSelectedInvoice(null)}
         invoice={selectedInvoice}
         userName={`${localUserData.personal.firstName} ${localUserData.personal.lastName}`}
-        alumniId={localUserData.personal.alumniId || localUserData.alumniId || 'N/A'}
+        alumniId={localUserData.alumniId || 'N/A'}
       />
     </div>
   );

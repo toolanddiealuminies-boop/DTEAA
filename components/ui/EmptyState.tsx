@@ -19,14 +19,16 @@ const EmptyState: React.FC<EmptyStateProps> = ({
   className = '',
 }) => {
   return (
-    <div className={`flex flex-col items-center justify-center py-8 px-4 text-center ${className}`}>
-      <div className="text-gray-300 mb-4">{icon}</div>
-      <h3 className="text-lg font-semibold text-light-text-primary mb-1">{title}</h3>
+    <div className={`flex flex-col items-center justify-center py-12 px-6 text-center ${className}`}>
+      <div className="w-16 h-16 rounded-2xl bg-light-surface border border-light-border flex items-center justify-center text-navy-600 mb-4">
+        {icon}
+      </div>
+      <h3 className="text-lg font-bold text-navy-900 mb-1.5 font-heading">{title}</h3>
       {description && (
-        <p className="text-sm text-light-text-secondary mb-4 max-w-xs">{description}</p>
+        <p className="text-sm text-light-text-secondary mb-5 max-w-sm leading-relaxed">{description}</p>
       )}
       {actionLabel && onAction && (
-        <Button variant="primary" onClick={onAction}>
+        <Button variant="primary" size="sm" onClick={onAction}>
           {actionLabel}
         </Button>
       )}
