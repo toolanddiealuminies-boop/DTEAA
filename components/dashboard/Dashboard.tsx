@@ -30,6 +30,7 @@ interface DashboardProps {
   onUserDataUpdate?: (updatedData: UserData) => void;
   onHomeClick?: () => void;
   onEventRegister: () => void;
+  onViewPrivacyPolicy?: () => void;
 }
 
 // Mock events data - Replace with actual API call
@@ -43,7 +44,7 @@ const mockEvents: Event[] = [
   },
 ];
 
-const Dashboard: React.FC<DashboardProps> = ({ userData, onLogout, onUserDataUpdate, onHomeClick, onEventRegister }) => {
+const Dashboard: React.FC<DashboardProps> = ({ userData, onLogout, onUserDataUpdate, onHomeClick, onEventRegister, onViewPrivacyPolicy }) => {
   const { event: alumniMeet, registration: alumniMeetRegistration } = useAlumniMeet(userData.id);
   const [isDonationOpen, setIsDonationOpen] = useState(false);
   // Initialize tab from URL query param or default to 'dashboard'
@@ -798,7 +799,7 @@ const Dashboard: React.FC<DashboardProps> = ({ userData, onLogout, onUserDataUpd
         </div>
       </main>
 
-      <Footer />
+      <Footer onViewPrivacyPolicy={onViewPrivacyPolicy} />
 
       <EventRegistrationModal
         isOpen={isEventModalOpen}

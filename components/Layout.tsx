@@ -13,6 +13,7 @@ interface LayoutProps {
     onHomeClick?: () => void;
     onViewGallery?: () => void;
     onViewAbout?: () => void;
+    onViewPrivacyPolicy?: () => void;
     isLoginPage?: boolean;
     isRegistrationPage?: boolean;
     onDashboardClick?: () => void;
@@ -29,6 +30,7 @@ const Layout: React.FC<LayoutProps> = ({
     onHomeClick,
     onViewGallery,
     onViewAbout,
+    onViewPrivacyPolicy,
     isLoginPage,
     isRegistrationPage,
     onDashboardClick
@@ -56,7 +58,7 @@ const Layout: React.FC<LayoutProps> = ({
                 </div>
             </main>
 
-            <Footer onViewAbout={onViewAbout} />
+            <Footer onViewAbout={onViewAbout} onViewPrivacyPolicy={onViewPrivacyPolicy} />
         </div>
     );
 };
