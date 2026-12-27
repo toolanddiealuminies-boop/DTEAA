@@ -1,10 +1,25 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
+  extractSafeDbErrorDiagnostics,
+  formatSafeDbErrorCode,
   isRetryableGraphStatus,
   type ConversationChanges,
   type DeliveryStatus,
   type Locale,
+  type SafeDbErrorDiagnostics,
 } from "./helpers.ts";
+
+export class WhatsAppStoreError extends Error {
+  readonly diagnostics: SafeDbErrorDiagnostics;
+  readonly safeErrorCode: string;
+
+  constructor(message: string, diagnostics: SafeDbErrorDiagnostics) {
+    super(message);
+    this.name = "WhatsAppStoreError";
+    this.diagnostics = diagnostics;
+    this.safeErrorCode = formatSafeDbErrorCode(diagnostics);
+  }
+}
 
 export type ClaimInboundInput = {
   phoneE164: string;
@@ -152,10 +167,12 @@ export function createSupabaseWhatsAppStore(admin: SupabaseClient): WhatsAppStor
 
       const row = firstRow<ClaimInboundRow>(data);
       if (error || !row) {
-        console.error("Could not claim inbound WhatsApp message", {
-          code: error?.code ?? "empty_result",
-        });
-        throw new Error("Could not claim inbound message");
+        const diagnostics = extractSafeDbErrorDiagnostics(
+          "claim_whatsapp_inbound_message",
+          error,
+        );
+        console.error("Could not claim inbound WhatsApp message", diagnostics);
+        throw new WhatsAppStoreError("Could not claim inbound message", diagnostics);
       }
 
       return {
@@ -189,10 +206,17 @@ export function createSupabaseWhatsAppStore(admin: SupabaseClient): WhatsAppStor
 
       const row = firstRow<EnqueueOutboxRow>(data);
       if (error || !row) {
+        const diagnostics = extractSafeDbErrorDiagnostics(
+          "enqueue_whatsapp_outbox_and_complete_inbound",
+          error,
+        );
         console.error("Could not enqueue WhatsApp outbox reply", {
-          code: error?.code ?? "empty_result",
+          ...diagnostics,
+          hasPreferredLanguage: Boolean(input.conversationChanges.preferred_language),
+          currentStep: input.conversationChanges.current_step ?? null,
+          conversationStatus: input.conversationChanges.status ?? null,
         });
-        throw new Error("Could not enqueue outbound reply");
+        throw new WhatsAppStoreError("Could not enqueue outbound reply", diagnostics);
       }
 
       return {
@@ -214,9 +238,11 @@ export function createSupabaseWhatsAppStore(admin: SupabaseClient): WhatsAppStor
       });
 
       if (error) {
-        console.error("Could not mark inbound WhatsApp message failed", {
-          code: error.code,
-        });
+        const diagnostics = extractSafeDbErrorDiagnostics(
+          "mark_whatsapp_inbound_failed",
+          error,
+        );
+        console.error("Could not mark inbound WhatsApp message failed", diagnostics);
         return false;
       }
       return Boolean(data);
@@ -234,10 +260,12 @@ export function createSupabaseWhatsAppStore(admin: SupabaseClient): WhatsAppStor
       });
 
       if (error) {
-        console.error("Could not claim WhatsApp outbox batch", {
-          code: error.code,
-        });
-        throw new Error("Could not claim outbox batch");
+        const diagnostics = extractSafeDbErrorDiagnostics(
+          "claim_whatsapp_outbox_batch",
+          error,
+        );
+        console.error("Could not claim WhatsApp outbox batch", diagnostics);
+        throw new WhatsAppStoreError("Could not claim outbox batch", diagnostics);
       }
 
       const rows = (Array.isArray(data) ? data : []) as OutboxBatchRow[];
@@ -266,10 +294,12 @@ export function createSupabaseWhatsAppStore(admin: SupabaseClient): WhatsAppStor
 
       const row = firstRow<CompleteOutboxRow>(data);
       if (error || !row) {
-        console.error("Could not complete sent WhatsApp outbox row", {
-          code: error?.code ?? "empty_result",
-        });
-        throw new Error("Could not complete sent outbox row");
+        const diagnostics = extractSafeDbErrorDiagnostics(
+          "complete_whatsapp_outbox_sent",
+          error,
+        );
+        console.error("Could not complete sent WhatsApp outbox row", diagnostics);
+        throw new WhatsAppStoreError("Could not complete sent outbox row", diagnostics);
       }
 
       return {
@@ -295,10 +325,12 @@ export function createSupabaseWhatsAppStore(admin: SupabaseClient): WhatsAppStor
 
       const row = firstRow<OutboxFailureRow>(data);
       if (error || !row) {
-        console.error("Could not record WhatsApp outbox failure", {
-          code: error?.code ?? "empty_result",
-        });
-        throw new Error("Could not record outbox failure");
+        const diagnostics = extractSafeDbErrorDiagnostics(
+          "record_whatsapp_outbox_failure",
+          error,
+        );
+        console.error("Could not record WhatsApp outbox failure", diagnostics);
+        throw new WhatsAppStoreError("Could not record outbox failure", diagnostics);
       }
 
       return {
@@ -320,10 +352,12 @@ export function createSupabaseWhatsAppStore(admin: SupabaseClient): WhatsAppStor
       });
 
       if (error) {
-        console.error("Could not apply WhatsApp delivery status", {
-          code: error.code,
-        });
-        throw new Error("Could not apply delivery status");
+        const diagnostics = extractSafeDbErrorDiagnostics(
+          "apply_whatsapp_delivery_status",
+          error,
+        );
+        console.error("Could not apply WhatsApp delivery status", diagnostics);
+        throw new WhatsAppStoreError("Could not apply delivery status", diagnostics);
       }
 
       return typeof data === "string" ? data : "unknown";

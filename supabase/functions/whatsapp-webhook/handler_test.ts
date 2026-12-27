@@ -12,6 +12,8 @@ import {
 } from "./helpers.ts";
 import { createWebhookHandler, dispatchOutboxBatch } from "./handler.ts";
 import {
+  WhatsAppStoreError,
+  createSupabaseWhatsAppStore,
   createWhatsAppGraphSender,
   type ClaimInboundInput,
   type ClaimInboundResult,
@@ -24,6 +26,7 @@ import {
   type WhatsAppGraphSender,
   type WhatsAppStore,
 } from "./store.ts";
+import type { SupabaseClient } from "@supabase/supabase-js";
 
 const TEST_SECRET = "test-meta-app-secret";
 const TEST_VERIFY_TOKEN = "test-verify-token-9f8e7d";
@@ -211,6 +214,16 @@ class InMemoryWhatsAppStore implements WhatsAppStore {
   }
 
   async claimInboundMessage(input: ClaimInboundInput): Promise<ClaimInboundResult> {
+    const e164Re = /^[+][1-9][0-9]{7,14}$/;
+    if (!e164Re.test(input.phoneE164)) {
+      throw new WhatsAppStoreError("Check constraint violation", {
+        operation: "claim_whatsapp_inbound_message",
+        code: "23514",
+        constraint: "whatsapp_conversations_phone_e164_check",
+        relation: "whatsapp_conversations",
+      });
+    }
+
     let conv = this.conversations.get(input.phoneE164);
     if (!conv) {
       conv = {
@@ -372,6 +385,46 @@ class InMemoryWhatsAppStore implements WhatsAppStore {
     const conv = Array.from(this.conversations.values()).find(
       (c) => c.id === input.conversationId,
     );
+    const e164Re = /^[+][1-9][0-9]{7,14}$/;
+    if (!e164Re.test(input.recipientPhoneE164)) {
+      throw new WhatsAppStoreError("Check constraint violation", {
+        operation: "enqueue_whatsapp_outbox_and_complete_inbound",
+        code: "23514",
+        constraint: "whatsapp_outbox_recipient_phone_e164_check",
+        relation: "whatsapp_outbox",
+      });
+    }
+    if (input.maxAttempts <= 0 || input.maxAttempts > 20) {
+      throw new WhatsAppStoreError("Check constraint violation", {
+        operation: "enqueue_whatsapp_outbox_and_complete_inbound",
+        code: "23514",
+        constraint: "whatsapp_outbox_max_attempts_check",
+        relation: "whatsapp_outbox",
+      });
+    }
+    if (
+      input.conversationChanges.preferred_language !== undefined &&
+      input.conversationChanges.preferred_language !== "en" &&
+      input.conversationChanges.preferred_language !== "ta"
+    ) {
+      throw new WhatsAppStoreError("Check constraint violation", {
+        operation: "enqueue_whatsapp_outbox_and_complete_inbound",
+        code: "23514",
+        constraint: "whatsapp_conversations_preferred_language_check",
+        relation: "whatsapp_conversations",
+      });
+    }
+    if (
+      input.conversationChanges.status !== undefined &&
+      !["active", "closed", "handed_off"].includes(input.conversationChanges.status)
+    ) {
+      throw new WhatsAppStoreError("Check constraint violation", {
+        operation: "enqueue_whatsapp_outbox_and_complete_inbound",
+        code: "23514",
+        constraint: "whatsapp_conversations_status_check",
+        relation: "whatsapp_conversations",
+      });
+    }
     if (conv) {
       if (input.conversationChanges.preferred_language) {
         conv.preferredLanguage = input.conversationChanges.preferred_language;
@@ -1087,4 +1140,165 @@ Deno.test("stale worker losing outbox lease does not miscount sent or overwrite 
     store.getMessageByProviderId("wamid.out.worker1.stale") === undefined,
     "Stale worker must not insert a duplicate outbound message row",
   );
+});
+
+Deno.test("regression: first-time 'Hi', EN/TA selection, invalid language, and duplicate delivery", async () => {
+  const store = new InMemoryWhatsAppStore();
+  const sender = new RecordingSender();
+  const { handler } = makeHarness({ store, sender });
+
+  // Test 1 - First-time user sends "Hi" (+919884918527).
+  const phone1 = "919884918527";
+  const r1 = await handler(
+    await signedPost(makeMessagePayload({ id: "wamid.reg.1", from: phone1, type: "text", text: { body: "Hi" } })),
+  );
+  assert(r1.status === 200, `Test 1 expected 200, got ${r1.status}`);
+  const conv1 = store.getConversationByPhone(`+${phone1}`);
+  assert(conv1 !== undefined, "Test 1 expected conversation to be created");
+  assert(conv1!.preferredLanguage === null, "Test 1 expected preferred_language to remain NULL");
+  assert(conv1!.currentStep === "choose_language", `Test 1 expected choose_language, got ${conv1!.currentStep}`);
+  assert(conv1!.status === "active", `Test 1 expected active status, got ${conv1!.status}`);
+  assert(store.listOutbox().length === 1, "Test 1 expected 1 outbox row");
+  assert(store.listOutbox()[0].textBody === languagePrompt(), "Test 1 expected bilingual welcome message");
+  assert(
+    store.getMessageByProviderId("wamid.reg.1")?.processingStatus === "processed",
+    "Test 1 expected inbound message to be processed",
+  );
+
+  // Test 4 - Invalid language selection keeps conversation valid and enqueues bilingual prompt.
+  const rInvalid = await handler(
+    await signedPost(makeMessagePayload({ id: "wamid.reg.invalid", from: phone1, type: "text", text: { body: "French" } })),
+  );
+  assert(rInvalid.status === 200, `Test 4 expected 200, got ${rInvalid.status}`);
+  const convAfterInvalid = store.getConversationByPhone(`+${phone1}`)!;
+  assert(convAfterInvalid.preferredLanguage === null, "Test 4 expected preferred_language still NULL");
+  assert(convAfterInvalid.currentStep === "choose_language", "Test 4 expected choose_language");
+  assert(convAfterInvalid.status === "active", "Test 4 expected active status");
+  assert(sender.sent[sender.sent.length - 1].body === languagePrompt(), "Test 4 expected bilingual retry message");
+
+  // Test 2 - English selection ("1") after welcome message.
+  const rEn = await handler(
+    await signedPost(makeMessagePayload({ id: "wamid.reg.en", from: phone1, type: "text", text: { body: "1" } })),
+  );
+  assert(rEn.status === 200, `Test 2 expected 200, got ${rEn.status}`);
+  const convEn = store.getConversationByPhone(`+${phone1}`)!;
+  assert(convEn.preferredLanguage === "en", `Test 2 expected en, got ${String(convEn.preferredLanguage)}`);
+  assert(convEn.currentStep === "main_menu", `Test 2 expected main_menu, got ${convEn.currentStep}`);
+  assert(convEn.status === "active", "Test 2 expected active status");
+  assert(sender.sent[sender.sent.length - 1].body === mainMenu("en"), "Test 2 expected English main menu");
+
+  // Test 5 - Duplicate webhook delivery does not create a duplicate outbound reply.
+  const sentBeforeDup = sender.sent.length;
+  const outboxBeforeDup = store.listOutbox().length;
+  const rDup = await handler(
+    await signedPost(makeMessagePayload({ id: "wamid.reg.1", from: phone1, type: "text", text: { body: "Hi" } })),
+  );
+  assert(rDup.status === 200, `Test 5 expected 200, got ${rDup.status}`);
+  assert(sender.sent.length === sentBeforeDup, "Test 5 must not send duplicate outbound reply");
+  assert(store.listOutbox().length === outboxBeforeDup, "Test 5 must not enqueue duplicate outbox row");
+
+  // Test 3 - Tamil selection ("2") after welcome message for a second new user.
+  const phone2 = "919884918528";
+  const r2Start = await handler(
+    await signedPost(makeMessagePayload({ id: "wamid.reg.ta.0", from: phone2, type: "text", text: { body: "Hi" } })),
+  );
+  assert(r2Start.status === 200, `Test 3 welcome expected 200, got ${r2Start.status}`);
+  const rTa = await handler(
+    await signedPost(makeMessagePayload({ id: "wamid.reg.ta.1", from: phone2, type: "text", text: { body: "2" } })),
+  );
+  assert(rTa.status === 200, `Test 3 expected 200, got ${rTa.status}`);
+  const convTa = store.getConversationByPhone(`+${phone2}`)!;
+  assert(convTa.preferredLanguage === "ta", `Test 3 expected ta, got ${String(convTa.preferredLanguage)}`);
+  assert(convTa.currentStep === "main_menu", `Test 3 expected main_menu, got ${convTa.currentStep}`);
+  assert(convTa.status === "active", "Test 3 expected active status");
+  assert(sender.sent[sender.sent.length - 1].body === mainMenu("ta"), "Test 3 expected Tamil main menu");
+});
+
+Deno.test("regression: SQLSTATE 23514 logs safe constraint metadata without PII and keeps message failed", async () => {
+  const capturedLogs: Array<{ msg: string; meta: unknown }> = [];
+  const origError = console.error;
+  console.error = (...args: unknown[]) => {
+    capturedLogs.push({ msg: String(args[0] ?? ""), meta: args[1] });
+  };
+
+  try {
+    let markedFailedErrorCode = "";
+    const fakeAdmin = {
+      rpc(fnName: string, params: Record<string, unknown>) {
+        if (fnName === "claim_whatsapp_inbound_message") {
+          return Promise.resolve({
+            data: [{
+              claimed: true,
+              claim_outcome: "claimed",
+              conversation_id: "conv-1",
+              preferred_language: null,
+              current_step: "choose_language",
+              conversation_status: "active",
+              inbound_message_id: "msg-1",
+              claim_token: "tok-1",
+              processing_attempts: 1,
+            }],
+            error: null,
+          });
+        }
+        if (fnName === "enqueue_whatsapp_outbox_and_complete_inbound") {
+          return Promise.resolve({
+            data: null,
+            error: {
+              code: "23514",
+              message:
+                'new row for relation "whatsapp_outbox" violates check constraint "whatsapp_outbox_recipient_phone_e164_check"',
+              details: "Failing row contains (+919884918527, Hi, sensitive-body).",
+            },
+          });
+        }
+        if (fnName === "mark_whatsapp_inbound_failed") {
+          markedFailedErrorCode = String(params.p_error_code ?? "");
+          return Promise.resolve({ data: true, error: null });
+        }
+        return Promise.resolve({ data: null, error: { code: "unexpected", message: fnName } });
+      },
+    } as unknown as SupabaseClient;
+
+    const supabaseStore = createSupabaseWhatsAppStore(fakeAdmin);
+    const handler = createWebhookHandler({
+      getConfig: () => ({
+        verifyToken: TEST_VERIFY_TOKEN,
+        metaAppSecret: TEST_SECRET,
+        expectedPhoneNumberId: TEST_PHONE_ID,
+      }),
+      getStore: () => supabaseStore,
+      getSender: () => new RecordingSender(),
+    });
+
+    const res = await handler(
+      await signedPost(makeMessagePayload({
+        id: "wamid.23514.1",
+        from: "919884918527",
+        type: "text",
+        text: { body: "Hi" },
+      })),
+    );
+    assert(res.status === 500, `Expected 500 on 23514, got ${res.status}`);
+    assert(
+      markedFailedErrorCode ===
+        "enqueue_whatsapp_outbox_and_complete_inbound:23514:whatsapp_outbox_recipient_phone_e164_check",
+      `Unexpected marked failure code: ${markedFailedErrorCode}`,
+    );
+
+    const enqueueLog = capturedLogs.find((l) => l.msg.includes("Could not enqueue WhatsApp outbox reply"));
+    assert(enqueueLog !== undefined, "Expected enqueue failure log entry");
+    const serialized = JSON.stringify(capturedLogs);
+    assert(!serialized.includes("+919884918527"), "Log must not expose full phone number");
+    assert(!serialized.includes("sensitive-body"), "Log must not expose message details");
+    const meta = enqueueLog!.meta as Record<string, unknown>;
+    assert(meta.code === "23514", "Log must include SQLSTATE code");
+    assert(
+      meta.constraint === "whatsapp_outbox_recipient_phone_e164_check",
+      "Log must include constraint name",
+    );
+    assert(meta.relation === "whatsapp_outbox", "Log must include relation name");
+  } finally {
+    console.error = origError;
+  }
 });

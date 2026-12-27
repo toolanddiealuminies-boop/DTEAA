@@ -7,10 +7,11 @@ import {
   readRequestBodyWithLimit,
   verifyMetaSignature,
 } from "./helpers.ts";
-import type {
-  OutboxItem,
-  WhatsAppGraphSender,
-  WhatsAppStore,
+import {
+  WhatsAppStoreError,
+  type OutboxItem,
+  type WhatsAppGraphSender,
+  type WhatsAppStore,
 } from "./store.ts";
 
 export const DEFAULT_MAX_BODY_BYTES = 262_144; // 256 KiB
@@ -375,7 +376,11 @@ export function createWebhookHandler(deps: WebhookDependencies) {
               await store.markInboundFailed(
                 claim.inboundMessageId,
                 claim.claimToken,
-                error instanceof Error ? error.name : "processing_error",
+                error instanceof WhatsAppStoreError
+                  ? error.safeErrorCode
+                  : error instanceof Error
+                  ? error.name
+                  : "processing_error",
               );
               throw error;
             }
@@ -403,6 +408,7 @@ export function createWebhookHandler(deps: WebhookDependencies) {
     } catch (error) {
       console.error("WhatsApp webhook processing failed", {
         errorName: error instanceof Error ? error.name : "unknown_error",
+        ...(error instanceof WhatsAppStoreError ? error.diagnostics : {}),
       });
       return jsonResponse({ error: "Webhook processing failed" }, 500);
     }

@@ -318,3 +318,60 @@ export async function readRequestBodyWithLimit(
   }
   return { ok: true, bytes: combined };
 }
+
+export type SafeDbErrorDiagnostics = {
+  operation: string;
+  code: string;
+  constraint?: string;
+  relation?: string;
+  column?: string;
+};
+
+export type PostgrestLikeError = {
+  code?: unknown;
+  message?: unknown;
+  details?: unknown;
+  constraint?: unknown;
+} | null | undefined;
+
+const SAFE_IDENT_RE = /^[a-zA-Z0-9_]+$/;
+const MESSAGE_CONSTRAINT_RE = /constraint "([a-zA-Z0-9_]+)"/;
+const MESSAGE_RELATION_RE = /relation "([a-zA-Z0-9_]+)"/;
+const MESSAGE_COLUMN_RE = /column "([a-zA-Z0-9_]+)"/;
+
+export function extractSafeDbErrorDiagnostics(
+  operation: string,
+  error: PostgrestLikeError,
+): SafeDbErrorDiagnostics {
+  const safeOp = SAFE_IDENT_RE.test(operation) ? operation : "unknown_operation";
+  if (!error) {
+    return { operation: safeOp, code: "empty_result" };
+  }
+
+  const rawCode = typeof error.code === "string" ? error.code : "";
+  const code = SAFE_IDENT_RE.test(rawCode) ? rawCode : "unknown";
+  const diag: SafeDbErrorDiagnostics = { operation: safeOp, code };
+
+  const message = typeof error.message === "string" ? error.message : "";
+  const rawConstraint = typeof error.constraint === "string" ? error.constraint : "";
+  if (SAFE_IDENT_RE.test(rawConstraint)) {
+    diag.constraint = rawConstraint;
+  } else {
+    const match = MESSAGE_CONSTRAINT_RE.exec(message);
+    if (match) diag.constraint = match[1];
+  }
+
+  const relMatch = MESSAGE_RELATION_RE.exec(message);
+  if (relMatch) diag.relation = relMatch[1];
+
+  const colMatch = MESSAGE_COLUMN_RE.exec(message);
+  if (colMatch) diag.column = colMatch[1];
+
+  return diag;
+}
+
+export function formatSafeDbErrorCode(diag: SafeDbErrorDiagnostics): string {
+  const parts = [diag.operation, diag.code];
+  if (diag.constraint) parts.push(diag.constraint);
+  return parts.join(":").slice(0, 120);
+}

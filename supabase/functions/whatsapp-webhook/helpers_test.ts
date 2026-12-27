@@ -2,6 +2,8 @@ import {
   bytesToHex,
   calculateBackoffSeconds,
   constantTimeTokenEqual,
+  extractSafeDbErrorDiagnostics,
+  formatSafeDbErrorCode,
   isAllowedDeliveryStatus,
   isRetryableGraphStatus,
   isValidDeliveryStatusTransition,
@@ -198,4 +200,68 @@ Deno.test("readRequestBodyWithLimit accepts within limit and rejects oversized p
   });
   const headerOverRes = await readRequestBodyWithLimit(headerOverReq, 10);
   if (headerOverRes.ok) throw new Error("Expected oversized content-length to fail");
+});
+
+Deno.test("extractSafeDbErrorDiagnostics exposes constraint metadata without PII", () => {
+  const diag = extractSafeDbErrorDiagnostics("enqueue_whatsapp_outbox_and_complete_inbound", {
+    code: "23514",
+    message:
+      'new row for relation "whatsapp_outbox" violates check constraint "whatsapp_outbox_recipient_phone_e164_check"',
+    details: "Failing row contains (+919884918527, Hi, secret-token-xyz).",
+  });
+
+  if (diag.operation !== "enqueue_whatsapp_outbox_and_complete_inbound") {
+    throw new Error(`Unexpected operation: ${diag.operation}`);
+  }
+  if (diag.code !== "23514") throw new Error(`Unexpected code: ${diag.code}`);
+  if (diag.constraint !== "whatsapp_outbox_recipient_phone_e164_check") {
+    throw new Error(`Unexpected constraint: ${String(diag.constraint)}`);
+  }
+  if (diag.relation !== "whatsapp_outbox") {
+    throw new Error(`Unexpected relation: ${String(diag.relation)}`);
+  }
+
+  const serialized = JSON.stringify(diag);
+  if (
+    serialized.includes("+919884918527") ||
+    serialized.includes("secret-token-xyz") ||
+    serialized.includes("Failing row")
+  ) {
+    throw new Error(`Sensitive data leaked in diagnostics: ${serialized}`);
+  }
+
+  const formatted = formatSafeDbErrorCode(diag);
+  if (formatted !== "enqueue_whatsapp_outbox_and_complete_inbound:23514:whatsapp_outbox_recipient_phone_e164_check") {
+    throw new Error(`Unexpected formatted code: ${formatted}`);
+  }
+
+  const colDiag = extractSafeDbErrorDiagnostics("claim_whatsapp_inbound_message", {
+    code: "23502",
+    message: 'null value in column "phone_e164" of relation "whatsapp_conversations" violates not-null constraint',
+  });
+  if (colDiag.column !== "phone_e164" || colDiag.relation !== "whatsapp_conversations") {
+    throw new Error(`Unexpected column/relation diagnostics: ${JSON.stringify(colDiag)}`);
+  }
+
+  const emptyDiag = extractSafeDbErrorDiagnostics("claim_whatsapp_outbox_batch", null);
+  if (emptyDiag.code !== "empty_result" || formatSafeDbErrorCode(emptyDiag) !== "claim_whatsapp_outbox_batch:empty_result") {
+    throw new Error(`Unexpected empty diagnostics: ${JSON.stringify(emptyDiag)}`);
+  }
+});
+
+Deno.test("outbox phone CHECK constraint migration has zero backslashes and valid E.164 pattern", async () => {
+  const migrationUrl = new URL(
+    "../../migrations/20261227020000_fix_whatsapp_outbox_phone_check.sql",
+    import.meta.url,
+  );
+  const sql = await Deno.readTextFile(migrationUrl);
+  if (sql.includes("\\")) {
+    throw new Error("Migration must contain zero literal backslashes to prevent escaping corruption");
+  }
+  if (!sql.includes("CHECK (recipient_phone_e164 ~ '^[+][1-9][0-9]{7,14}$')")) {
+    throw new Error("Migration must define CHECK (recipient_phone_e164 ~ '^[+][1-9][0-9]{7,14}$')");
+  }
+  if (!sql.includes("DROP CONSTRAINT IF EXISTS whatsapp_outbox_recipient_phone_e164_check")) {
+    throw new Error("Migration must drop the corrupted constraint before re-adding it");
+  }
 });
