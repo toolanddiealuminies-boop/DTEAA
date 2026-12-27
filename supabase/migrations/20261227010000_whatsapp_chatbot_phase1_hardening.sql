@@ -96,6 +96,9 @@ ALTER TABLE public.whatsapp_pending_delivery_statuses ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON TABLE public.whatsapp_pending_delivery_statuses FROM PUBLIC, anon, authenticated;
 GRANT ALL ON TABLE public.whatsapp_pending_delivery_statuses TO service_role;
 
+CREATE INDEX IF NOT EXISTS whatsapp_pending_delivery_statuses_received_idx
+  ON public.whatsapp_pending_delivery_statuses (received_at);
+
 -- 5. Transaction-safe SECURITY INVOKER functions (service_role execute only).
 
 -- Monotonic delivery status transition guard:
@@ -371,6 +374,7 @@ BEGIN
   INTO v_msg
   FROM public.whatsapp_messages
   WHERE id = p_inbound_message_id
+    AND conversation_id = p_conversation_id
     AND claim_token = p_claim_token
     AND processing_status = 'processing'
   FOR UPDATE;
@@ -488,6 +492,26 @@ DECLARE
   v_limit INTEGER := GREATEST(1, LEAST(50, COALESCE(p_limit, 10)));
   v_lease_secs INTEGER := GREATEST(10, LEAST(600, COALESCE(p_lease_seconds, 60)));
 BEGIN
+  -- Reap expired dispatching leases that have already exhausted max_attempts
+  -- so crashed final attempts never remain stuck in 'dispatching'.
+  WITH exhausted AS (
+    SELECT ob.id
+    FROM public.whatsapp_outbox ob
+    WHERE (p_outbox_id IS NULL OR ob.id = p_outbox_id)
+      AND ob.status = 'dispatching'
+      AND ob.lease_expires_at IS NOT NULL
+      AND ob.lease_expires_at <= v_now
+      AND ob.attempt_count >= ob.max_attempts
+    FOR UPDATE SKIP LOCKED
+  )
+  UPDATE public.whatsapp_outbox ob
+  SET status = 'failed',
+      lease_expires_at = NULL,
+      last_error = COALESCE(ob.last_error, 'dispatch_lease_expired_max_attempts'),
+      updated_at = v_now
+  FROM exhausted
+  WHERE ob.id = exhausted.id;
+
   RETURN QUERY
   WITH due AS (
     SELECT ob.id
@@ -544,6 +568,11 @@ DECLARE
   v_final_status TEXT := 'sent';
   v_status_ts TIMESTAMPTZ := v_now;
 BEGIN
+  IF p_provider_message_id IS NULL OR length(trim(p_provider_message_id)) = 0 THEN
+    RETURN QUERY SELECT FALSE, NULL::TEXT;
+    RETURN;
+  END IF;
+
   SELECT *
   INTO v_ob
   FROM public.whatsapp_outbox

@@ -23,3 +23,6 @@ dist-ssr
 *.sln
 *.sw?
 .env
+
+# Local transcript log (prevents Tailwind v4 scanner Unicode escape crash)
+2026-12-16-140957-yes-push-dteaav6-to-github.txt

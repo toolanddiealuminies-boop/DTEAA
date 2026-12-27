@@ -440,6 +440,21 @@ class InMemoryWhatsAppStore implements WhatsAppStore {
     leaseSeconds: number,
     outboxId: string | null = null,
   ): Promise<OutboxItem[]> {
+    // Reap expired dispatching leases that have already exhausted max_attempts.
+    for (const ob of this.outbox.values()) {
+      if (outboxId && ob.id !== outboxId) continue;
+      if (
+        ob.status === "dispatching" &&
+        ob.leaseExpiresAt !== null &&
+        ob.leaseExpiresAt <= this.nowMs &&
+        ob.attemptCount >= ob.maxAttempts
+      ) {
+        ob.status = "failed";
+        ob.leaseExpiresAt = null;
+        ob.lastError = ob.lastError ?? "dispatch_lease_expired_max_attempts";
+      }
+    }
+
     const due = Array.from(this.outbox.values())
       .filter((ob) => {
         if (outboxId && ob.id !== outboxId) return false;
@@ -981,4 +996,95 @@ Deno.test("complete English and Tamil Phase 1 conversation flows are preserved",
     assert(lastSent.body === step.expected, `TA mismatch at ${step.id}`);
   }
   assert(store.getConversationByPhone(`+${taPhone}`)?.preferredLanguage === "ta", "Expected TA preference saved");
+});
+
+Deno.test("expired final-attempt outbox lease is reaped to failed instead of stuck dispatching", async () => {
+  const store = new InMemoryWhatsAppStore();
+  const claim = await store.claimInboundMessage({
+    phoneE164: "+15550000099",
+    providerMessageId: "wamid.in.reap.1",
+    messageType: "text",
+    textBody: "Hi",
+    leaseSeconds: 60,
+    maxAttempts: 5,
+  });
+  assert(claim.claimed && claim.inboundMessageId !== null && claim.claimToken !== null, "Initial claim failed");
+
+  const enq = await store.enqueueOutboxAndCompleteInbound({
+    inboundMessageId: claim.inboundMessageId!,
+    claimToken: claim.claimToken!,
+    conversationId: claim.conversationId,
+    recipientPhoneE164: "+15550000099",
+    replyBody: languagePrompt(),
+    conversationChanges: { current_step: "choose_language" },
+    maxAttempts: 1,
+  });
+  assert(enq.enqueued && enq.outboxId !== null, "Enqueue failed");
+
+  const leased = await store.claimOutboxBatch(1, 60, enq.outboxId);
+  assert(leased.length === 1 && leased[0].attemptCount === 1, "Expected 1 leased row on final attempt");
+
+  // Simulate worker crash until lease expires.
+  store.advanceSeconds(61);
+  const afterExpire = await store.claimOutboxBatch(10, 60, null);
+  assert(afterExpire.length === 0, "Exhausted row must not be re-claimed");
+
+  const ob = store.listOutbox()[0];
+  assert(
+    ob.status === "failed" && ob.lastError === "dispatch_lease_expired_max_attempts",
+    `Expected reaped failed status, got ${ob.status} / ${String(ob.lastError)}`,
+  );
+});
+
+Deno.test("stale worker losing outbox lease does not miscount sent or overwrite active state", async () => {
+  const store = new InMemoryWhatsAppStore();
+  const claim = await store.claimInboundMessage({
+    phoneE164: "+15550000100",
+    providerMessageId: "wamid.in.lease.1",
+    messageType: "text",
+    textBody: "Hi",
+    leaseSeconds: 60,
+    maxAttempts: 5,
+  });
+  const enq = await store.enqueueOutboxAndCompleteInbound({
+    inboundMessageId: claim.inboundMessageId!,
+    claimToken: claim.claimToken!,
+    conversationId: claim.conversationId,
+    recipientPhoneE164: "+15550000100",
+    replyBody: languagePrompt(),
+    conversationChanges: { current_step: "choose_language" },
+    maxAttempts: 3,
+  });
+  assert(enq.enqueued && enq.outboxId !== null, "Enqueue failed");
+
+  const staleSender = new RecordingSender();
+  staleSender.responder = async () => {
+    // Simulate lease expiry and reclaim by another worker while first send is in flight.
+    store.advanceSeconds(61);
+    const worker2 = await store.claimOutboxBatch(1, 60, enq.outboxId);
+    assert(worker2.length === 1, "Worker 2 should reclaim expired lease");
+    const w2Done = await store.completeOutboxSent(
+      worker2[0].outboxId,
+      worker2[0].claimToken,
+      "wamid.out.worker2",
+    );
+    assert(w2Done.completed, "Worker 2 completion should succeed");
+    return { ok: true, providerMessageId: "wamid.out.worker1.stale" };
+  };
+
+  const summary = await dispatchOutboxBatch(store, staleSender, {
+    outboxIds: [enq.outboxId!],
+    leaseSeconds: 60,
+  });
+
+  assert(summary.claimed === 1, "Expected 1 claimed item");
+  assert(summary.sent === 0, `Stale lost-lease completion must not count as sent, got ${summary.sent}`);
+  assert(
+    store.listOutbox()[0].providerMessageId === "wamid.out.worker2",
+    "Worker 2 provider_message_id must not be overwritten by stale worker",
+  );
+  assert(
+    store.getMessageByProviderId("wamid.out.worker1.stale") === undefined,
+    "Stale worker must not insert a duplicate outbound message row",
+  );
 });

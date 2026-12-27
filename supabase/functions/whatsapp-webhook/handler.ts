@@ -98,14 +98,18 @@ async function dispatchSingleOutboxItem(
   sender: WhatsAppGraphSender,
   item: OutboxItem,
   baseBackoffSeconds: number,
-): Promise<"sent" | "retried" | "failed"> {
+): Promise<"sent" | "retried" | "failed" | "lost_lease"> {
   const sendResult = await sender.sendText(item.recipientPhoneE164, item.textBody);
   if (sendResult.ok) {
-    await store.completeOutboxSent(
+    const completion = await store.completeOutboxSent(
       item.outboxId,
       item.claimToken,
       sendResult.providerMessageId,
     );
+    if (!completion.completed) {
+      console.warn("WhatsApp outbox completion skipped due to lost lease");
+      return "lost_lease";
+    }
     return "sent";
   }
 
@@ -116,6 +120,10 @@ async function dispatchSingleOutboxItem(
     sendResult.retryable,
     baseBackoffSeconds,
   );
+  if (!failure.updated) {
+    console.warn("WhatsApp outbox failure update skipped due to lost lease");
+    return "lost_lease";
+  }
   return failure.nextStatus === "pending" ? "retried" : "failed";
 }
 
@@ -151,7 +159,7 @@ export async function dispatchOutboxBatch(
         item,
         baseBackoffSeconds,
       );
-      summary[outcome] += 1;
+      if (outcome !== "lost_lease") summary[outcome] += 1;
     }
   }
 
@@ -167,7 +175,7 @@ export async function dispatchOutboxBatch(
         item,
         baseBackoffSeconds,
       );
-      summary[outcome] += 1;
+      if (outcome !== "lost_lease") summary[outcome] += 1;
     }
   }
 
