@@ -1,0 +1,9 @@
+# Local Supabase project configuration for DTEAA.
+# Link this project to the hosted Supabase project before deploying.
+project_id = "dteaa"
+
+# Meta calls this endpoint directly. JWT verification is disabled here because
+# Meta does not send a Supabase JWT; index.ts verifies X-Hub-Signature-256
+# against META_APP_SECRET before processing any POST request.
+[functions.whatsapp-webhook]
+verify_jwt = false
