@@ -126,6 +126,11 @@ export type InboundInteractiveReply = {
   description: string | null;
 };
 
+export type InboundTemplateButtonReply = {
+  payload: string | null;
+  text: string | null;
+};
+
 export type ValidationResult =
   | { valid: true }
   | { valid: false; reason: string };
@@ -192,6 +197,28 @@ export function extractInboundInteractiveReply(
   }
 
   return null;
+}
+
+export function extractInboundTemplateButtonReply(
+  rawButton: unknown,
+): InboundTemplateButtonReply | null {
+  if (!isRecord(rawButton)) return null;
+  const rawPayload = typeof rawButton.payload === "string"
+    ? rawButton.payload.trim()
+    : "";
+  const rawText = typeof rawButton.text === "string"
+    ? rawButton.text.trim()
+    : "";
+  const payload = rawPayload.length > 0 &&
+      !exceedsMaxLength(rawPayload, META_LIMITS.MAX_BUTTON_ID_CHARS)
+    ? rawPayload
+    : null;
+  const text = rawText.length > 0 &&
+      !exceedsMaxLength(rawText, META_LIMITS.MAX_BUTTON_ID_CHARS)
+    ? rawText
+    : null;
+  if (!payload && !text) return null;
+  return { payload, text };
 }
 
 export function isInteractivePayloadObject(

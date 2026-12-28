@@ -2509,3 +2509,165 @@ Deno.test("webhook e2e: Option A REGISTER deep-link for new user, HI reset, mid-
   assert(taMenu.body === buildMainMenuMessage("ta").body, "Expected Tamil main menu after HI cleared pendingAction");
   assert(store.getConversationByPhone(`+${resetUser}`)?.currentFlow === null, "Must not start registration after HI reset");
 });
+
+Deno.test("webhook e2e: marketing template Quick Reply (type=button) starts EN/TA registration, persists metadata, and preserves safeguards", async () => {
+  const store = new InMemoryWhatsAppStore();
+  const sender = new RecordingSender();
+  const { handler } = makeHarness({ store, sender });
+
+  const sendRawMessage = async (msg: Record<string, unknown>) => {
+    const res = await handler(await signedPost(makeMessagePayload(msg)));
+    assert(res.status === 200, `Expected 200 for ${String(msg.id)}`);
+    return sender.sent[sender.sent.length - 1];
+  };
+
+  // 1. New user taps Meta marketing template Quick Reply ("Register Now")
+  const enUser = "919876591001";
+  const enUserE164 = `+${enUser}`;
+  const langPrompt = await sendRawMessage({
+    id: "tpl.en.1",
+    from: enUser,
+    context: { from: "919363061498", id: "wamid.template.001" },
+    timestamp: "1735368000",
+    type: "button",
+    button: { payload: "Register Now", text: "Register Now" },
+  });
+  assert(
+    langPrompt.type === "interactive" && langPrompt.interactive?.type === "button",
+    "Expected bilingual language buttons",
+  );
+  const storedIn = store.getMessageByProviderId("tpl.en.1");
+  assert(storedIn?.messageType === "button", "Expected messageType=button stored");
+  assert(
+    JSON.stringify(storedIn?.interactivePayload) ===
+      JSON.stringify({ type: "template_button", payload: "Register Now" }),
+    "Expected structured template_button payload persisted",
+  );
+  const convEn = store.getConversationByPhone(enUserE164);
+  assert(
+    convEn?.currentStep === "choose_language" &&
+      convEn?.flowData.pendingAction === "start_am27_registration",
+    "Expected pendingAction persisted",
+  );
+
+  // Tap LANG_EN -> starts registration immediately (no main menu)
+  const namePrompt = await sendRawMessage({
+    id: "tpl.en.2",
+    from: enUser,
+    type: "interactive",
+    interactive: {
+      type: "button_reply",
+      button_reply: { id: INTERACTIVE_IDS.LANG_EN, title: "English" },
+    },
+  });
+  assert(
+    namePrompt.body.includes("full name") &&
+      !namePrompt.body.includes("View My Registration"),
+    "Expected immediate name prompt without main menu",
+  );
+
+  // Unrecognized Quick Reply mid-flow returns unsupported reply and preserves draft
+  await sendRawMessage({
+    id: "tpl.en.3",
+    from: enUser,
+    type: "text",
+    text: { body: "Prakash Raj" },
+  });
+  const unsupported = await sendRawMessage({
+    id: "tpl.en.4",
+    from: enUser,
+    context: { from: "919363061498", id: "wamid.template.002" },
+    type: "button",
+    button: { payload: "Stop Promotions", text: "Stop Promotions" },
+  });
+  assert(
+    unsupported.body === unsupportedMessageReply("en"),
+    "Unrecognized Quick Reply must return unsupported reply",
+  );
+  const convPreserved = store.getConversationByPhone(enUserE164);
+  assert(
+    convPreserved?.currentStep === "am27_collect_passout_year" &&
+      convPreserved?.flowData.fullName === "Prakash Raj",
+    "Unrecognized Quick Reply must preserve active draft",
+  );
+
+  // Complete registration and confirm subsequent Quick Reply hits duplicate block
+  await sendRawMessage({ id: "tpl.en.5", from: enUser, type: "text", text: { body: "2012" } });
+  await sendRawMessage({
+    id: "tpl.en.6",
+    from: enUser,
+    type: "interactive",
+    interactive: {
+      type: "button_reply",
+      button_reply: { id: INTERACTIVE_IDS.ATTEND_INDIVIDUAL, title: "Attend Individually" },
+    },
+  });
+  await sendRawMessage({
+    id: "tpl.en.7",
+    from: enUser,
+    type: "interactive",
+    interactive: {
+      type: "list_reply",
+      list_reply: { id: INTERACTIVE_IDS.TSHIRT_L, title: "L", description: "Large size" },
+    },
+  });
+  const done = await sendRawMessage({
+    id: "tpl.en.8",
+    from: enUser,
+    type: "interactive",
+    interactive: {
+      type: "button_reply",
+      button_reply: { id: INTERACTIVE_IDS.CONFIRM_REGISTRATION, title: "Confirm & Submit" },
+    },
+  });
+  assert(done.body.includes("AM27-WA-000001"), "Expected confirmation code");
+
+  const dupReply = await sendRawMessage({
+    id: "tpl.en.9",
+    from: enUser,
+    type: "button",
+    button: { payload: "Register Now", text: "Register Now" },
+  });
+  assert(
+    dupReply.body.includes("already registered") &&
+      dupReply.body.includes("AM27-WA-000001"),
+    "Duplicate protection must block repeat Quick Reply registration",
+  );
+
+  // 2. Returning Tamil user mid-flow taps Tamil Quick Reply -> clean restart in Tamil
+  const taUser = "919876591002";
+  await sendRawMessage({ id: "tpl.ta.1", from: taUser, type: "text", text: { body: "வணக்கம்" } });
+  await sendRawMessage({
+    id: "tpl.ta.2",
+    from: taUser,
+    type: "interactive",
+    interactive: {
+      type: "button_reply",
+      button_reply: { id: INTERACTIVE_IDS.LANG_TA, title: "தமிழ்" },
+    },
+  });
+  await sendRawMessage({
+    id: "tpl.ta.3",
+    from: taUser,
+    type: "interactive",
+    interactive: {
+      type: "button_reply",
+      button_reply: { id: INTERACTIVE_IDS.EVENT_REGISTER, title: "பதிவு செய்க" },
+    },
+  });
+  await sendRawMessage({ id: "tpl.ta.4", from: taUser, type: "text", text: { body: "செந்தில்" } });
+  const taRestart = await sendRawMessage({
+    id: "tpl.ta.5",
+    from: taUser,
+    context: { from: "919363061498", id: "wamid.template.003" },
+    type: "button",
+    button: { payload: "பதிவு செய்க", text: "பதிவு செய்க" },
+  });
+  assert(taRestart.body.includes("முழு பெயரை"), "Expected restarted Tamil name prompt");
+  const convTa = store.getConversationByPhone(`+${taUser}`);
+  assert(
+    convTa?.currentStep === "am27_collect_name" &&
+      !("fullName" in (convTa?.flowData ?? {})),
+    "Tamil Quick Reply must clear old draft and restart cleanly",
+  );
+});

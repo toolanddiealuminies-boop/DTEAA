@@ -38,6 +38,7 @@ import {
   buildTshirtListMessage,
   buildVerifyAlumniMessage,
   type InboundInteractiveReply,
+  type InboundTemplateButtonReply,
   type OutboundReply,
 } from "./interactive.ts";
 
@@ -151,6 +152,7 @@ export type ProcessMessageInput = {
   messageType: string | undefined;
   textBody: string | undefined;
   interactiveReply?: InboundInteractiveReply | null;
+  templateButtonReply?: InboundTemplateButtonReply | null;
   store: RegistrationDataGateway;
   nowMs?: number;
   flowTtlMs?: number;
@@ -196,6 +198,13 @@ const GLOBAL_MENU_COMMANDS = new Set([
 ]);
 
 const GLOBAL_REGISTER_COMMANDS = new Set(["register", "பதிவு"]);
+const TEMPLATE_REGISTER_PAYLOADS = new Set([
+  "register",
+  "register now",
+  "event_register",
+  "பதிவு",
+  "பதிவு செய்க",
+]);
 const PENDING_ACTION_START_AM27 = "start_am27_registration";
 
 const CANCEL_COMMANDS = new Set(["cancel", "ரத்து"]);
@@ -836,12 +845,21 @@ export async function processWhatsAppMessage(
 ): Promise<ProcessMessageOutput> {
   const { claim, phoneE164, messageType, textBody, store } = input;
   const interactiveReply = input.interactiveReply ?? null;
+  const templateButtonReply = input.templateButtonReply ?? null;
   const nowMs = input.nowMs ?? Date.now();
   const flowTtlMs = input.flowTtlMs ?? DEFAULT_FLOW_TTL_MS;
   const isText = messageType === "text" && typeof textBody === "string";
   const isInteractive = messageType === "interactive";
   const incomingText = isText ? textBody.trim() : "";
   const normalized = isText ? normalizeCommand(incomingText) : "";
+  const rawTemplateCommand = templateButtonReply?.payload ??
+    templateButtonReply?.text ?? "";
+  const isTemplateRegisterButton = messageType === "button" &&
+    templateButtonReply !== null &&
+    TEMPLATE_REGISTER_PAYLOADS.has(normalizeCommand(rawTemplateCommand));
+  const isRegisterCommand =
+    (isText && GLOBAL_REGISTER_COMMANDS.has(normalized)) ||
+    isTemplateRegisterButton;
   const locale = claim.preferredLanguage;
 
   // Strict ID-and-type matching helpers. Never inspect interactiveReply.title.
@@ -858,7 +876,7 @@ export async function processWhatsAppMessage(
       interactiveReply.type === "list_reply") &&
     interactiveReply.id === id;
 
-  if (!isText && !isInteractive) {
+  if (!isText && !isInteractive && !isTemplateRegisterButton) {
     return toOutput(
       buildTextReply(unsupportedMessageReply(locale ?? "en")),
       {},
@@ -899,7 +917,7 @@ export async function processWhatsAppMessage(
       );
     }
 
-    if (GLOBAL_REGISTER_COMMANDS.has(normalized)) {
+    if (isRegisterCommand) {
       return toOutput(
         buildLanguagePromptMessage(),
         pendingRegistrationLanguageChanges(),
@@ -974,7 +992,7 @@ export async function processWhatsAppMessage(
         clearFlowChanges("main_menu"),
       );
     }
-    if (GLOBAL_REGISTER_COMMANDS.has(normalized)) {
+    if (isRegisterCommand) {
       return await startAlumniMeetRegistration(
         locale,
         phoneE164,
@@ -1011,10 +1029,11 @@ export async function processWhatsAppMessage(
     );
   }
 
-  // Global exact REGISTER text command starts/restarts registration cleanly
-  // across returning-user states (main_menu, active flow, or expired draft).
-  // Numeric "1" and interactive EVENT_REGISTER remain scoped to main_menu.
-  if (isText && GLOBAL_REGISTER_COMMANDS.has(normalized)) {
+  // Global exact REGISTER text command or allowlisted template Quick Reply
+  // starts/restarts registration cleanly across returning-user states
+  // (main_menu, active flow, or expired draft). Numeric "1" and interactive
+  // EVENT_REGISTER remain scoped to main_menu.
+  if (isRegisterCommand) {
     return await startAlumniMeetRegistration(
       locale,
       phoneE164,

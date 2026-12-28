@@ -14,6 +14,7 @@ import {
   buildTshirtListMessage,
   buildVerifyAlumniMessage,
   extractInboundInteractiveReply,
+  extractInboundTemplateButtonReply,
   validateInteractivePayload,
   type WhatsAppInteractiveButtonPayload,
   type WhatsAppInteractiveListPayload,
@@ -372,4 +373,78 @@ Deno.test("extractInboundInteractiveReply parses button_reply and list_reply saf
   assert(extractInboundInteractiveReply({ type: "button_reply", button_reply: { id: "   " } }) === null, "Expected null for blank id");
   assert(extractInboundInteractiveReply({ type: "list_reply", list_reply: { id: "x".repeat(201) } }) === null, "Expected null for oversized list id");
   assert(extractInboundInteractiveReply({ type: "nfm_reply", nfm_reply: { id: "foo" } }) === null, "Expected null for unsupported interactive type");
+});
+
+Deno.test("extractInboundTemplateButtonReply parses template quick reply buttons safely", () => {
+  const trimmed = extractInboundTemplateButtonReply({
+    payload: " Register Now ",
+    text: " Register Now ",
+  });
+  assert(
+    trimmed !== null && trimmed.payload === "Register Now" &&
+      trimmed.text === "Register Now",
+    "Expected trimmed payload and text",
+  );
+
+  const custom = extractInboundTemplateButtonReply({
+    payload: "REGISTER",
+    text: "Register Now",
+  });
+  assert(
+    custom !== null && custom.payload === "REGISTER" &&
+      custom.text === "Register Now",
+    "Expected custom payload preserved alongside text",
+  );
+
+  const payloadOnly = extractInboundTemplateButtonReply({
+    payload: "EVENT_REGISTER",
+  });
+  assert(
+    payloadOnly !== null && payloadOnly.payload === "EVENT_REGISTER" &&
+      payloadOnly.text === null,
+    "Expected payload-only object accepted",
+  );
+
+  const textOnly = extractInboundTemplateButtonReply({
+    text: "பதிவு செய்க",
+  });
+  assert(
+    textOnly !== null && textOnly.payload === null &&
+      textOnly.text === "பதிவு செய்க",
+    "Expected text-only object accepted",
+  );
+
+  const oversizedPayload = extractInboundTemplateButtonReply({
+    payload: "x".repeat(META_LIMITS.MAX_BUTTON_ID_CHARS + 1),
+    text: "Register Now",
+  });
+  assert(
+    oversizedPayload !== null && oversizedPayload.payload === null &&
+      oversizedPayload.text === "Register Now",
+    "Expected oversized payload dropped safely",
+  );
+
+  assert(
+    extractInboundTemplateButtonReply(null) === null,
+    "Expected null for null",
+  );
+  assert(
+    extractInboundTemplateButtonReply("Register Now") === null,
+    "Expected null for non-object",
+  );
+  assert(
+    extractInboundTemplateButtonReply({}) === null,
+    "Expected null for empty object",
+  );
+  assert(
+    extractInboundTemplateButtonReply({ payload: "   ", text: "" }) === null,
+    "Expected null for blank payload and text",
+  );
+  assert(
+    extractInboundTemplateButtonReply({
+      payload: "x".repeat(META_LIMITS.MAX_BUTTON_ID_CHARS + 1),
+      text: "y".repeat(META_LIMITS.MAX_BUTTON_ID_CHARS + 1),
+    }) === null,
+    "Expected null when both payload and text exceed Meta limit",
+  );
 });
