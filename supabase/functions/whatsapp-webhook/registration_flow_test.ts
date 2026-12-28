@@ -1008,3 +1008,387 @@ Deno.test("legacy conversations paused at am27_collect_department recover safely
   assert(d4.claim.currentStep === "am27_collect_name", "Expected recovery to am27_collect_name");
   assert(d4.claim.flowData.department === "Tool and Die", "Expected default department set on recovery");
 });
+
+Deno.test("Option A: new user REGISTER stores pendingAction and auto-starts EN/TA registration after language selection", async () => {
+  // 1. REGISTER (with whitespace/casing) -> bilingual prompt + pendingAction; LANG_EN button -> immediate EN registration
+  const gwEn = new MockGateway();
+  const dEn = new ConversationDriver(null, gwEn, "+919876506001");
+  const promptEn = await dEn.send("  REGISTER  ");
+  assert(promptEn.includes("choose your language"), "Expected bilingual language prompt");
+  assert(dEn.lastOutbound?.type === "interactive" && dEn.lastOutbound.interactive.type === "button", "Expected language buttons");
+  assert(dEn.claim.currentStep === "choose_language", "Expected choose_language step");
+  assert(dEn.claim.currentFlow === null, "Expected no active flow yet");
+  assert(dEn.claim.flowData.pendingAction === "start_am27_registration", "Expected pendingAction stored");
+
+  // Unknown text and stale interactive reply keep pendingAction intact
+  const rePrompt = await dEn.send("maybe later");
+  assert(rePrompt.includes("choose your language"), "Expected language re-prompt");
+  assert(dEn.claim.flowData.pendingAction === "start_am27_registration", "Pending action must be preserved on invalid text");
+  const staleBtn = await dEn.sendButton(INTERACTIVE_IDS.EVENT_REGISTER, "English");
+  assert(staleBtn.body.includes("invalid or no longer active"), "Expected stale notice");
+  assert(dEn.claim.flowData.pendingAction === "start_am27_registration", "Pending action must be preserved on stale button");
+
+  const startEn = await dEn.sendButton(INTERACTIVE_IDS.LANG_EN);
+  assert(dEn.claim.preferredLanguage === "en", "Expected EN language saved");
+  assert(dEn.claim.currentFlow === ALUMNI_MEET_2027_FLOW, "Expected ALUMNI MEET 2027 flow started immediately");
+  assert(dEn.claim.currentStep === "am27_collect_name", "Expected name prompt directly without main menu");
+  assert(startEn.body.includes("full name"), "Expected English name prompt");
+  assert(!startEn.body.includes("View My Registration"), "Must skip main menu");
+  assert(!("pendingAction" in dEn.claim.flowData), "pendingAction must be cleared");
+
+  // 2. Text language choice ("1" / "English") also auto-starts English registration
+  const gwTextEn = new MockGateway();
+  const dTextEn = new ConversationDriver(null, gwTextEn, "+919876506002");
+  await dTextEn.send("register");
+  const textStartEn = await dTextEn.send("English");
+  assert(dTextEn.claim.preferredLanguage === "en", "Expected EN language saved via text");
+  assert(dTextEn.claim.currentStep === "am27_collect_name", "Expected direct registration start via text");
+  assert(textStartEn.includes("full name"), "Expected EN name prompt");
+  assert(!("pendingAction" in dTextEn.claim.flowData), "pendingAction must be cleared");
+
+  // 3. Tamil path via "பதிவு" + LANG_TA button for matched alumnus (zero PII before verify)
+  const gwTa = new MockGateway();
+  gwTa.alumniLookup = {
+    matchCount: 1,
+    matchedUserId: "u-new-ta",
+    matchedAlumniId: "DTEAA-2011-0099",
+    fullName: "கண்ணன்",
+    departmentCandidate: "Tool and Die",
+    passOutYear: "2011",
+    hasWebRegistration: false,
+  };
+  const dTa = new ConversationDriver(null, gwTa, "+919876506003");
+  await dTa.send("பதிவு");
+  assert(dTa.claim.flowData.pendingAction === "start_am27_registration", "Expected pendingAction for Tamil REGISTER");
+  const startTa = await dTa.sendButton(INTERACTIVE_IDS.LANG_TA);
+  assert(dTa.claim.preferredLanguage === "ta", "Expected TA language saved");
+  assert(dTa.claim.currentFlow === ALUMNI_MEET_2027_FLOW, "Expected flow started in TA");
+  assert(dTa.claim.currentStep === "am27_verify_alumni", "Expected alumni verify step");
+  assert(startTa.body.includes("தேர்ச்சி ஆண்டை"), "Expected Tamil verify prompt");
+  assert(!startTa.body.includes("கண்ணன்") && !startTa.body.includes("DTEAA-2011-0099"), "Must leak zero PII before verify");
+  assert(!("pendingAction" in dTa.claim.flowData), "pendingAction must be cleared");
+
+  // Text language choice ("2" / "தமிழ்") also auto-starts Tamil registration
+  const gwTextTa = new MockGateway();
+  const dTextTa = new ConversationDriver(null, gwTextTa, "+919876506004");
+  await dTextTa.send("REGISTER");
+  const textStartTa = await dTextTa.send("2");
+  assert(dTextTa.claim.preferredLanguage === "ta", "Expected TA language saved via text '2'");
+  assert(dTextTa.claim.currentStep === "am27_collect_name", "Expected TA name prompt");
+  assert(textStartTa.includes("முழு பெயரை"), "Expected Tamil name prompt");
+
+  // 4. Already registered or closed event clears pendingAction, saves language, and shows notice
+  const gwDup = new MockGateway();
+  gwDup.existingByPhone.set("+919876506005", {
+    id: "dup-new-1",
+    registrationCode: "AM27-WA-DUP01",
+    registrantType: "non_alumni",
+    matchedAlumniId: null,
+    fullName: "Existing User",
+    department: "Tool and Die",
+    passOutYear: "2018",
+    phoneE164: "+919876506005",
+    attendanceStatus: "attending_without_family",
+    familyMemberCount: 0,
+    totalParticipants: 1,
+    tshirtSize: "L",
+    createdAt: "2026-12-27T10:00:00.000Z",
+  });
+  const dDup = new ConversationDriver(null, gwDup, "+919876506005");
+  await dDup.send("REGISTER");
+  const dupOut = await dDup.sendButton(INTERACTIVE_IDS.LANG_EN);
+  assert(dDup.claim.preferredLanguage === "en", "Language must still be saved");
+  assert(dDup.claim.currentFlow === null && dDup.claim.currentStep === "main_menu", "Should remain in main_menu");
+  assert(!("pendingAction" in dDup.claim.flowData), "pendingAction must be cleared");
+  assert(dupOut.body.includes("already registered") && dupOut.body.includes("AM27-WA-DUP01"), "Expected duplicate notice");
+
+  const gwClosed = new MockGateway();
+  gwClosed.eventStatus = { ...gwClosed.eventStatus, isOpen: false };
+  const dClosed = new ConversationDriver(null, gwClosed, "+919876506006");
+  await dClosed.send("REGISTER");
+  const closedOut = await dClosed.sendButton(INTERACTIVE_IDS.LANG_EN);
+  assert(dClosed.claim.preferredLanguage === "en", "Language must still be saved when closed");
+  assert(dClosed.claim.currentFlow === null && !("pendingAction" in dClosed.claim.flowData), "pendingAction must be cleared when closed");
+  assert(closedOut.body.includes("closed"), "Expected closed notice");
+
+  // 5. Expired pendingAction (>24h) falls back to main menu instead of starting registration
+  const gwExp = new MockGateway();
+  const dExp = new ConversationDriver(null, gwExp, "+919876506007");
+  await dExp.send("REGISTER");
+  dExp.nowMs += 25 * 60 * 60 * 1000;
+  const expOut = await dExp.sendButton(INTERACTIVE_IDS.LANG_EN);
+  assert(dExp.claim.currentFlow === null && dExp.claim.currentStep === "main_menu", "Expired pendingAction must land on main menu");
+  assert(!("pendingAction" in dExp.claim.flowData), "Expired pendingAction must be cleared");
+  assert(expOut.body === buildMainMenuMessage("en").body, "Expected normal main menu after expired pendingAction");
+});
+
+Deno.test("Option A: new user sending HI, MENU, CANCEL, or MAIN_MENU button clears pendingAction", async () => {
+  for (const resetCmd of ["HI", "MENU", "CANCEL"]) {
+    const gw = new MockGateway();
+    const d = new ConversationDriver(null, gw, "+919876506010");
+    await d.send("REGISTER");
+    assert(d.claim.flowData.pendingAction === "start_am27_registration", "Expected pendingAction set");
+    const resetPrompt = await d.send(resetCmd);
+    assert(resetPrompt.includes("choose your language"), `Expected language prompt after ${resetCmd}`);
+    assert(Object.keys(d.claim.flowData).length === 0, `${resetCmd} must clear pendingAction`);
+    const afterLang = await d.sendButton(INTERACTIVE_IDS.LANG_EN);
+    assert(d.claim.currentFlow === null && d.claim.currentStep === "main_menu", `Expected main_menu after ${resetCmd} + LANG_EN`);
+    assert(afterLang.body === buildMainMenuMessage("en").body, `Expected main menu body after ${resetCmd}`);
+  }
+
+  // Interactive MAIN_MENU / CANCEL_REGISTRATION nav before choosing language also clears pendingAction
+  const gwNav = new MockGateway();
+  const dNav = new ConversationDriver(null, gwNav, "+919876506011");
+  await dNav.send("REGISTER");
+  await dNav.sendButton(INTERACTIVE_IDS.CANCEL_REGISTRATION);
+  assert(Object.keys(dNav.claim.flowData).length === 0, "CANCEL_REGISTRATION nav must clear pendingAction");
+  const navAfterLang = await dNav.sendButton(INTERACTIVE_IDS.LANG_TA);
+  assert(dNav.claim.currentFlow === null && navAfterLang.body === buildMainMenuMessage("ta").body, "Expected Tamil main menu");
+});
+
+Deno.test("Option A: returning user REGISTER/பதிவு works across main_menu, change_language, active flow, name step, and expired draft", async () => {
+  // 1. main_menu (EN REGISTER and TA பதிவு)
+  const gwMenu = new MockGateway();
+  const dEnMenu = new ConversationDriver("en", gwMenu, "+919876506020");
+  const rEnMenu = await dEnMenu.send("REGISTER");
+  assert(dEnMenu.claim.currentFlow === ALUMNI_MEET_2027_FLOW && dEnMenu.claim.currentStep === "am27_collect_name", "Expected registration start from EN main_menu");
+  assert(rEnMenu.includes("full name"), "Expected EN name prompt");
+
+  const dTaMenu = new ConversationDriver("ta", gwMenu, "+919876506021");
+  const rTaMenu = await dTaMenu.send("பதிவு");
+  assert(dTaMenu.claim.currentFlow === ALUMNI_MEET_2027_FLOW && dTaMenu.claim.currentStep === "am27_collect_name", "Expected registration start from TA main_menu");
+  assert(rTaMenu.includes("முழு பெயரை"), "Expected TA name prompt");
+
+  // 2. change_language (EN and TA)
+  const dEnLang = new ConversationDriver("en", gwMenu, "+919876506022");
+  await dEnLang.sendButton(INTERACTIVE_IDS.CHANGE_LANGUAGE);
+  assert(dEnLang.claim.currentStep === "change_language", "Expected change_language step");
+  const rEnFromLang = await dEnLang.send("REGISTER");
+  assert(dEnLang.claim.currentFlow === ALUMNI_MEET_2027_FLOW && dEnLang.claim.currentStep === "am27_collect_name", "Expected registration start from change_language (EN)");
+  assert(rEnFromLang.includes("full name"), "Expected EN name prompt from change_language");
+
+  const dTaLang = new ConversationDriver("ta", gwMenu, "+919876506023");
+  await dTaLang.sendButton(INTERACTIVE_IDS.CHANGE_LANGUAGE);
+  const rTaFromLang = await dTaLang.send("REGISTER");
+  assert(dTaLang.claim.currentFlow === ALUMNI_MEET_2027_FLOW && dTaLang.claim.currentStep === "am27_collect_name", "Expected registration start from change_language (TA)");
+  assert(rTaFromLang.includes("முழு பெயரை"), "Expected TA name prompt from change_language");
+
+  // 3. Active mid-flow restart (am27_tshirt_size) and verify "1" is NOT global
+  const dMid = new ConversationDriver("en", gwMenu, "+919876506024");
+  await dMid.send("REGISTER");
+  await dMid.send("Register Kumar"); // Multi-word name containing "register" MUST be accepted
+  assert(dMid.claim.flowData.fullName === "Register Kumar", "Multi-word name 'Register Kumar' must be accepted");
+  await dMid.send("2015");
+  // Numeric "1" inside am27_attendance_type MUST select Attend Individually, NOT restart registration
+  const rAttOne = await dMid.send("1");
+  assert(dMid.claim.currentStep === "am27_tshirt_size" && rAttOne.includes("T-shirt size"), "Numeric '1' must stay scoped to current step");
+  const rRestart = await dMid.send("REGISTER");
+  assert(dMid.claim.currentStep === "am27_collect_name", "REGISTER mid-flow must restart cleanly");
+  assert(!("fullName" in dMid.claim.flowData) && !("passOutYear" in dMid.claim.flowData), "Old draft fields must be cleared on restart");
+  assert(rRestart.includes("full name"), "Expected fresh name prompt");
+
+  // 4. At am27_collect_name: REGISTER and பதிவு MUST NOT be stored as fullName
+  const rNameReg = await dMid.send("REGISTER");
+  assert(dMid.claim.currentStep === "am27_collect_name", "REGISTER at name step must stay at name prompt (restarted)");
+  assert(dMid.claim.flowData.fullName !== "REGISTER", "REGISTER must NOT be stored as fullName");
+  assert(rNameReg.includes("full name"), "Expected fresh name prompt after REGISTER at name step");
+
+  const rNameTa = await dMid.send("பதிவு");
+  assert(dMid.claim.currentStep === "am27_collect_name", "பதிவு at name step must restart cleanly");
+  assert(dMid.claim.flowData.fullName !== "பதிவு", "பதிவு must NOT be stored as fullName");
+  assert(rNameTa.includes("full name"), "Expected fresh name prompt after பதிவு at name step");
+
+  // 5. Expired draft (>24h): REGISTER starts fresh registration instead of session-expired main menu
+  const dExp = new ConversationDriver("en", gwMenu, "+919876506025");
+  await dExp.send("REGISTER");
+  dExp.nowMs += 25 * 60 * 60 * 1000;
+  const rFresh = await dExp.send("REGISTER");
+  assert(dExp.claim.currentFlow === ALUMNI_MEET_2027_FLOW && dExp.claim.currentStep === "am27_collect_name", "REGISTER on expired draft must start fresh flow");
+  assert(rFresh.includes("full name") && !rFresh.includes("expired"), "Expected fresh registration prompt, not expired main menu");
+});
+
+Deno.test("Option A: REGISTER preserves alumni lockout (H-1), duplicate protections, and EVENT_REGISTER boundaries", async () => {
+  // 1. Persistent 2-attempt / 24h alumni verification lockout survives REGISTER
+  const gwLock = new MockGateway();
+  let lookupCalls = 0;
+  const origLookup = gwLock.lookupAlumniByPhone.bind(gwLock);
+  gwLock.lookupAlumniByPhone = async (slug, phone) => {
+    lookupCalls += 1;
+    return await origLookup(slug, phone);
+  };
+  gwLock.alumniLookup = {
+    matchCount: 1,
+    matchedUserId: "u-lock-reg",
+    matchedAlumniId: "DTEAA-2013-0044",
+    fullName: "Secret Lock User",
+    departmentCandidate: "Tool and Die",
+    passOutYear: "2013",
+    hasWebRegistration: false,
+  };
+  const dLock = new ConversationDriver("en", gwLock, "+919876506030");
+  await dLock.send("REGISTER");
+  assert(lookupCalls === 1, "Expected initial lookup");
+  await dLock.send("2000"); // Wrong attempt #1
+  assert(dLock.claim.alumniVerifyFailedCount === 1, "Expected failure count = 1");
+
+  await dLock.send("REGISTER");
+  assert(dLock.claim.alumniVerifyFailedCount === 1, "REGISTER must NOT reset failure count");
+  const rLocked = await dLock.send("2001"); // Wrong attempt #2 -> lockout
+  assert(!rLocked.includes("Secret Lock User"), "Must leak zero PII on lockout");
+  assert(dLock.claim.alumniVerifyLockedUntil !== null, "Expected persistent lockout timestamp");
+
+  const callsBeforeLocked = lookupCalls;
+  const rDuringLock = await dLock.send("REGISTER");
+  assert(lookupCalls === callsBeforeLocked, "REGISTER during lockout must skip alumni lookup");
+  assert(dLock.claim.currentStep === "am27_collect_name", "Locked REGISTER must go straight to manual flow");
+  assert(!rDuringLock.includes("Secret Lock User"), "Locked REGISTER must leak zero PII");
+
+  // 2. Duplicate protections: WhatsApp phone, cross-channel web, and matched alumni
+  const gwDup = new MockGateway();
+  gwDup.existingByPhone.set("+919876506031", {
+    id: "ex-1",
+    registrationCode: "AM27-WA-EX001",
+    registrantType: "non_alumni",
+    matchedAlumniId: null,
+    fullName: "Phone Dup",
+    department: "Tool and Die",
+    passOutYear: "2016",
+    phoneE164: "+919876506031",
+    attendanceStatus: "attending_without_family",
+    familyMemberCount: 0,
+    totalParticipants: 1,
+    tshirtSize: "M",
+    createdAt: "2026-12-27T10:00:00.000Z",
+  });
+  const dPhoneDup = new ConversationDriver("en", gwDup, "+919876506031");
+  const rPhoneDup = await dPhoneDup.send("REGISTER");
+  assert(rPhoneDup.includes("already registered") && rPhoneDup.includes("AM27-WA-EX001"), "Phone duplicate must be blocked on REGISTER");
+
+  const gwWeb = new MockGateway();
+  gwWeb.alumniLookup = {
+    matchCount: 1,
+    matchedUserId: "u-web-reg",
+    matchedAlumniId: "DTEAA-2017-0012",
+    fullName: "Web Dup User",
+    departmentCandidate: "Tool and Die",
+    passOutYear: "2017",
+    hasWebRegistration: true,
+  };
+  const dWeb = new ConversationDriver("en", gwWeb, "+919876506032");
+  const rWebChallenge = await dWeb.send("REGISTER");
+  assert(!rWebChallenge.includes("website") && !rWebChallenge.includes("Web Dup User"), "Must not reveal web reg before verify");
+  const rWebAfter = await dWeb.send("2017");
+  assert(rWebAfter.includes("DTEAA website"), "Cross-channel web duplicate must be blocked after verify");
+
+  const gwMatchedDup = new MockGateway();
+  gwMatchedDup.alumniLookup = {
+    matchCount: 1,
+    matchedUserId: "u-matched-dup",
+    matchedAlumniId: "DTEAA-2014-0022",
+    fullName: "Matched Dup",
+    departmentCandidate: "Tool and Die",
+    passOutYear: "2014",
+    hasWebRegistration: false,
+  };
+  gwMatchedDup.createResultOverride = {
+    outcome: "already_registered_matched_alumni",
+    registrationId: "other-reg",
+    registrationCode: "AM27-WA-OTHER2",
+    fullName: "Matched Dup",
+    department: "Tool and Die",
+    passOutYear: "2014",
+    attendanceStatus: "attending_without_family",
+    familyMemberCount: 0,
+    totalParticipants: 1,
+    tshirtSize: "L",
+    createdAt: "2026-12-27T09:00:00.000Z",
+  };
+  const dMatchedDup = new ConversationDriver("en", gwMatchedDup, "+919876506033");
+  await dMatchedDup.send("REGISTER");
+  await dMatchedDup.send("2014");
+  await dMatchedDup.sendButton(INTERACTIVE_IDS.PROFILE_CONFIRM);
+  await dMatchedDup.sendButton(INTERACTIVE_IDS.ATTEND_INDIVIDUAL);
+  await dMatchedDup.sendList(INTERACTIVE_IDS.TSHIRT_L);
+  const rMatchedDup = await dMatchedDup.sendButton(INTERACTIVE_IDS.CONFIRM_REGISTRATION);
+  assert(rMatchedDup.body.includes("already registered"), "Matched alumni duplicate must be blocked");
+  assert(!rMatchedDup.body.includes("+919876506033") && !rMatchedDup.body.includes("AM27-WA-OTHER2"), "Must not leak other phone details");
+
+  // 3. Plain text "EVENT_REGISTER" is NOT recognized; interactive EVENT_REGISTER stays scoped to main_menu
+  const gwBtn = new MockGateway();
+  const dBtn = new ConversationDriver("en", gwBtn, "+919876506034");
+  const rPlainEvent = await dBtn.send("EVENT_REGISTER");
+  assert(dBtn.claim.currentFlow === null && dBtn.claim.currentStep === "main_menu", "Plain text EVENT_REGISTER must not start registration");
+  assert(rPlainEvent.includes("Please tap one of the options below"), "Expected main menu fallback for text EVENT_REGISTER");
+
+  const rBtnStart = await dBtn.sendButton(INTERACTIVE_IDS.EVENT_REGISTER);
+  assert(dBtn.claim.currentFlow === ALUMNI_MEET_2027_FLOW && rBtnStart.body.includes("full name"), "Interactive EVENT_REGISTER must still work from main_menu");
+  await dBtn.send("Suresh");
+  const rStaleBtn = await dBtn.sendButton(INTERACTIVE_IDS.EVENT_REGISTER);
+  assert(rStaleBtn.body.includes("invalid or no longer active"), "Stale interactive EVENT_REGISTER mid-flow must be rejected");
+  assert(dBtn.claim.currentStep === "am27_collect_passout_year" && dBtn.claim.flowData.fullName === "Suresh", "Draft must be preserved on stale EVENT_REGISTER button");
+});
+
+Deno.test("Option A: hasActivePendingRegistration fails closed on missing/invalid/expired flowUpdatedAt", async () => {
+  const baseNowMs = Date.parse("2026-12-28T12:00:00.000Z");
+  const twentyFourHoursMs = 24 * 60 * 60 * 1000;
+
+  // 1. Missing flowUpdatedAt (null and empty string) -> falls back to main_menu and clears pendingAction
+  for (const missingTs of [null, ""]) {
+    const gw = new MockGateway();
+    const d = new ConversationDriver(null, gw, "+919876506040", baseNowMs);
+    d.claim.flowData = { pendingAction: "start_am27_registration" };
+    d.claim.flowUpdatedAt = missingTs;
+    const out = await d.sendButton(INTERACTIVE_IDS.LANG_EN);
+    assert(
+      d.claim.currentFlow === null && d.claim.currentStep === "main_menu",
+      `Expected main_menu for missing flowUpdatedAt (${String(missingTs)})`,
+    );
+    assert(!("pendingAction" in d.claim.flowData), "pendingAction must be cleared when flowUpdatedAt is missing");
+    assert(out.body === buildMainMenuMessage("en").body, "Expected normal main menu when flowUpdatedAt is missing");
+  }
+
+  // 2. Invalid flowUpdatedAt -> falls back to main_menu and clears pendingAction
+  {
+    const gw = new MockGateway();
+    const d = new ConversationDriver(null, gw, "+919876506041", baseNowMs);
+    d.claim.flowData = { pendingAction: "start_am27_registration" };
+    d.claim.flowUpdatedAt = "not-a-timestamp";
+    const out = await d.sendButton(INTERACTIVE_IDS.LANG_TA);
+    assert(
+      d.claim.currentFlow === null && d.claim.currentStep === "main_menu",
+      "Expected main_menu for invalid flowUpdatedAt",
+    );
+    assert(!("pendingAction" in d.claim.flowData), "pendingAction must be cleared when flowUpdatedAt is invalid");
+    assert(out.body === buildMainMenuMessage("ta").body, "Expected Tamil main menu when flowUpdatedAt is invalid");
+  }
+
+  // 3. Valid timestamp within 24 hours (23h elapsed and exact 24h boundary) -> starts registration immediately
+  for (const elapsedMs of [23 * 60 * 60 * 1000, twentyFourHoursMs]) {
+    const gw = new MockGateway();
+    const d = new ConversationDriver(null, gw, "+919876506042", baseNowMs);
+    d.claim.flowData = { pendingAction: "start_am27_registration" };
+    d.claim.flowUpdatedAt = new Date(baseNowMs - elapsedMs).toISOString();
+    const out = await d.sendButton(INTERACTIVE_IDS.LANG_EN);
+    assert(
+      d.claim.currentFlow === ALUMNI_MEET_2027_FLOW && d.claim.currentStep === "am27_collect_name",
+      `Expected immediate registration start for valid elapsedMs=${elapsedMs}`,
+    );
+    assert(!("pendingAction" in d.claim.flowData), "pendingAction must be cleared on registration start");
+    assert(out.body.includes("full name"), "Expected name prompt for valid timestamp within TTL");
+  }
+
+  // 4. Timestamp older than 24 hours (24h + 1ms) -> falls back to main_menu and clears pendingAction
+  {
+    const gw = new MockGateway();
+    const d = new ConversationDriver(null, gw, "+919876506043", baseNowMs);
+    d.claim.flowData = { pendingAction: "start_am27_registration" };
+    d.claim.flowUpdatedAt = new Date(baseNowMs - twentyFourHoursMs - 1).toISOString();
+    const out = await d.sendButton(INTERACTIVE_IDS.LANG_EN);
+    assert(
+      d.claim.currentFlow === null && d.claim.currentStep === "main_menu",
+      "Expected main_menu for timestamp older than 24h",
+    );
+    assert(!("pendingAction" in d.claim.flowData), "pendingAction must be cleared when timestamp is older than 24h");
+    assert(out.body === buildMainMenuMessage("en").body, "Expected normal main menu when timestamp is older than 24h");
+  }
+});

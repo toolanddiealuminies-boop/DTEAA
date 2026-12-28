@@ -2410,3 +2410,102 @@ Deno.test("createSupabaseWhatsAppStore adapter maps interactive v3/v2 RPCs clean
   assert(rpcCalls[1].params.p_message_type === "interactive", "Expected p_message_type=interactive");
   assert(batch.length === 1 && batch[0].messageType === "interactive" && batch[0].interactivePayload?.type === "button", "Expected mapped interactive outbox item");
 });
+
+Deno.test("webhook e2e: Option A REGISTER deep-link for new user, HI reset, mid-flow restart, and duplicate block", async () => {
+  const store = new InMemoryWhatsAppStore();
+  const sender = new RecordingSender();
+  const { handler } = makeHarness({ store, sender });
+
+  const sendRawMessage = async (msg: Record<string, unknown>) => {
+    const res = await handler(await signedPost(makeMessagePayload(msg)));
+    assert(res.status === 200, `Expected 200 for ${String(msg.id)}`);
+    return sender.sent[sender.sent.length - 1];
+  };
+
+  // 1. New user sends signed text REGISTER -> language prompt + pendingAction -> LANG_EN -> direct registration
+  const newUser = "919876590001";
+  const newUserE164 = `+${newUser}`;
+  const langPrompt = await sendRawMessage({
+    id: "reg.new.1",
+    from: newUser,
+    type: "text",
+    text: { body: "REGISTER" },
+  });
+  assert(langPrompt.type === "interactive" && langPrompt.interactive?.type === "button", "Expected language buttons");
+  const convAfterReg = store.getConversationByPhone(newUserE164);
+  assert(convAfterReg?.currentStep === "choose_language", "Expected choose_language step");
+  assert(convAfterReg?.flowData.pendingAction === "start_am27_registration", "Expected pendingAction persisted");
+  assert(convAfterReg?.flowUpdatedAt !== null, "Expected flowUpdatedAt set for pendingAction TTL");
+
+  const directNamePrompt = await sendRawMessage({
+    id: "reg.new.2",
+    from: newUser,
+    type: "interactive",
+    interactive: { type: "button_reply", button_reply: { id: INTERACTIVE_IDS.LANG_EN, title: "English" } },
+  });
+  assert(directNamePrompt.body.includes("full name"), "Expected direct name prompt skipping main menu");
+  assert(!directNamePrompt.body.includes("View My Registration"), "Must not show main menu first");
+  const convStarted = store.getConversationByPhone(newUserE164);
+  assert(convStarted?.preferredLanguage === "en", "Expected EN saved");
+  assert(convStarted?.currentFlow === "alumni_meet_2027", "Expected active registration flow");
+  assert(!("pendingAction" in (convStarted?.flowData ?? {})), "Expected pendingAction cleared");
+
+  // Returning user paused at am27_collect_name sends REGISTER -> restarts cleanly without storing "REGISTER" as fullName
+  const restartPrompt = await sendRawMessage({
+    id: "reg.new.3",
+    from: newUser,
+    type: "text",
+    text: { body: "REGISTER" },
+  });
+  assert(restartPrompt.body.includes("full name"), "Expected restarted name prompt");
+  const convRestarted = store.getConversationByPhone(newUserE164);
+  assert(convRestarted?.currentStep === "am27_collect_name", "Expected am27_collect_name after restart");
+  assert(convRestarted?.flowData.fullName !== "REGISTER", "Must not save REGISTER as fullName");
+
+  // Complete registration and verify subsequent REGISTER hits duplicate protection
+  await sendRawMessage({ id: "reg.new.4", from: newUser, type: "text", text: { body: "Deepak Kumar" } });
+  await sendRawMessage({ id: "reg.new.5", from: newUser, type: "text", text: { body: "2016" } });
+  await sendRawMessage({
+    id: "reg.new.6",
+    from: newUser,
+    type: "interactive",
+    interactive: { type: "button_reply", button_reply: { id: INTERACTIVE_IDS.ATTEND_INDIVIDUAL, title: "Attend Individually" } },
+  });
+  await sendRawMessage({
+    id: "reg.new.7",
+    from: newUser,
+    type: "interactive",
+    interactive: { type: "list_reply", list_reply: { id: INTERACTIVE_IDS.TSHIRT_M, title: "M", description: "Medium size" } },
+  });
+  const done = await sendRawMessage({
+    id: "reg.new.8",
+    from: newUser,
+    type: "interactive",
+    interactive: { type: "button_reply", button_reply: { id: INTERACTIVE_IDS.CONFIRM_REGISTRATION, title: "Confirm & Submit" } },
+  });
+  assert(done.body.includes("AM27-WA-000001"), "Expected confirmation code");
+  assert(store.whatsappRegistrations[0].department === "Tool and Die", "Expected default department saved");
+
+  const dupReply = await sendRawMessage({
+    id: "reg.new.9",
+    from: newUser,
+    type: "text",
+    text: { body: "REGISTER" },
+  });
+  assert(dupReply.body.includes("already registered") && dupReply.body.includes("AM27-WA-000001"), "Expected duplicate block on REGISTER");
+
+  // 2. New user sends REGISTER -> HI -> LANG_TA -> receives Tamil main menu (pendingAction cleared)
+  const resetUser = "919876590002";
+  await sendRawMessage({ id: "reg.rst.1", from: resetUser, type: "text", text: { body: "REGISTER" } });
+  await sendRawMessage({ id: "reg.rst.2", from: resetUser, type: "text", text: { body: "HI" } });
+  const convCleared = store.getConversationByPhone(`+${resetUser}`);
+  assert(Object.keys(convCleared?.flowData ?? {}).length === 0, "HI must clear pendingAction");
+  const taMenu = await sendRawMessage({
+    id: "reg.rst.3",
+    from: resetUser,
+    type: "interactive",
+    interactive: { type: "button_reply", button_reply: { id: INTERACTIVE_IDS.LANG_TA, title: "தமிழ்" } },
+  });
+  assert(taMenu.body === buildMainMenuMessage("ta").body, "Expected Tamil main menu after HI cleared pendingAction");
+  assert(store.getConversationByPhone(`+${resetUser}`)?.currentFlow === null, "Must not start registration after HI reset");
+});
