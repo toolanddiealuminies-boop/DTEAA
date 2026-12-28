@@ -203,20 +203,33 @@ export function extractInboundTemplateButtonReply(
   rawButton: unknown,
 ): InboundTemplateButtonReply | null {
   if (!isRecord(rawButton)) return null;
-  const rawPayload = typeof rawButton.payload === "string"
-    ? rawButton.payload.trim()
-    : "";
-  const rawText = typeof rawButton.text === "string"
-    ? rawButton.text.trim()
-    : "";
-  const payload = rawPayload.length > 0 &&
-      !exceedsMaxLength(rawPayload, META_LIMITS.MAX_BUTTON_ID_CHARS)
-    ? rawPayload
-    : null;
-  const text = rawText.length > 0 &&
-      !exceedsMaxLength(rawText, META_LIMITS.MAX_BUTTON_ID_CHARS)
-    ? rawText
-    : null;
+
+  let payload: string | null = null;
+  if (rawButton.payload !== undefined && rawButton.payload !== null) {
+    if (typeof rawButton.payload !== "string") return null;
+    const trimmed = rawButton.payload.trim();
+    if (
+      trimmed.length === 0 ||
+      exceedsMaxLength(trimmed, META_LIMITS.MAX_BUTTON_ID_CHARS)
+    ) {
+      return null;
+    }
+    payload = trimmed;
+  }
+
+  let text: string | null = null;
+  if (rawButton.text !== undefined && rawButton.text !== null) {
+    if (typeof rawButton.text !== "string") return null;
+    const trimmed = rawButton.text.trim();
+    if (
+      trimmed.length === 0 ||
+      exceedsMaxLength(trimmed, META_LIMITS.MAX_BUTTON_ID_CHARS)
+    ) {
+      return null;
+    }
+    text = trimmed;
+  }
+
   if (!payload && !text) return null;
   return { payload, text };
 }

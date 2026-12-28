@@ -1521,7 +1521,10 @@ Deno.test("template Quick Reply: returning users, mid-flow restart, expired draf
   // 3. Mid-flow restart clears prior draft fields
   await dEnMenu.send("Anbu Selvan");
   await dEnMenu.send("2014");
-  assert(dEnMenu.claim.currentStep === "am27_attendance_type", "Expected attendance step");
+  assert(
+    dEnMenu.claim.currentStep === "am27_attendance_type",
+    "Expected attendance step",
+  );
   await dEnMenu.sendTemplateButton({
     payload: "REGISTER",
     text: "Register Now",
@@ -1535,7 +1538,10 @@ Deno.test("template Quick Reply: returning users, mid-flow restart, expired draf
 
   // 4. Expired draft (>24h) starts fresh registration
   const dExp = new ConversationDriver("en", gw, "+919876507012");
-  await dExp.sendTemplateButton({ payload: "Register Now", text: "Register Now" });
+  await dExp.sendTemplateButton({
+    payload: "Register Now",
+    text: "Register Now",
+  });
   dExp.nowMs += 25 * 60 * 60 * 1000;
   const rFresh = await dExp.sendTemplateButton({
     payload: "Register Now",
@@ -1566,11 +1572,20 @@ Deno.test("template Quick Reply: returning users, mid-flow restart, expired draf
     hasWebRegistration: false,
   };
   const dLock = new ConversationDriver("en", gwLock, "+919876507013");
-  await dLock.sendTemplateButton({ payload: "Register Now", text: "Register Now" });
+  await dLock.sendTemplateButton({
+    payload: "Register Now",
+    text: "Register Now",
+  });
   assert(lookupCalls === 1, "Expected initial alumni lookup");
   await dLock.send("2000");
-  await dLock.sendTemplateButton({ payload: "Register Now", text: "Register Now" });
-  assert(dLock.claim.alumniVerifyFailedCount === 1, "Quick Reply must not reset verify failure count");
+  await dLock.sendTemplateButton({
+    payload: "Register Now",
+    text: "Register Now",
+  });
+  assert(
+    dLock.claim.alumniVerifyFailedCount === 1,
+    "Quick Reply must not reset verify failure count",
+  );
   const rLock = await dLock.send("2001");
   assert(
     dLock.claim.alumniVerifyLockedUntil !== null &&
@@ -1633,11 +1648,15 @@ Deno.test("template Quick Reply: returning users, mid-flow restart, expired draf
     text: "Register Now",
   });
   assert(
-    !rWebChal.body.includes("website") && !rWebChal.body.includes("Web QR User"),
+    !rWebChal.body.includes("website") &&
+      !rWebChal.body.includes("Web QR User"),
     "Must not reveal web registration before verify",
   );
   const rWebDone = await dWeb.send("2016");
-  assert(rWebDone.includes("DTEAA website"), "Web duplicate must be blocked after verify");
+  assert(
+    rWebDone.includes("DTEAA website"),
+    "Web duplicate must be blocked after verify",
+  );
 });
 
 Deno.test("template Quick Reply: unrecognized, spoofed, numeric, and malformed buttons preserve state and interactive flows", async () => {
@@ -1647,11 +1666,20 @@ Deno.test("template Quick Reply: unrecognized, spoofed, numeric, and malformed b
   // Start via existing interactive EVENT_REGISTER button from main_menu
   await d.sendButton(INTERACTIVE_IDS.EVENT_REGISTER);
   await d.send("Murali");
-  assert(d.claim.currentStep === "am27_collect_passout_year", "Expected passout year step");
+  assert(
+    d.claim.currentStep === "am27_collect_passout_year",
+    "Expected passout year step",
+  );
 
   const rejectedButtons = [
     { payload: "Stop Promotions", text: "Stop Promotions" },
-    { payload: "OPT_OUT", text: "Register Now" }, // payload takes precedence over text
+    { payload: "OPT_OUT", text: "Register Now" }, // payload takes precedence
+    { payload: "", text: "Register Now" }, // blank payload must not fall back
+    { payload: "   ", text: "Register Now" },
+    { payload: 12345, text: "Register Now" }, // non-string payload
+    { payload: "x".repeat(257), text: "Register Now" }, // oversized payload
+    { payload: "REGISTER", text: "   " }, // blank text rejects whole button
+    { payload: "REGISTER", text: "y".repeat(257) }, // oversized text
     { payload: "Learn More", text: "Learn More" },
     { payload: "1", text: "1" },
     {},
@@ -1686,4 +1714,30 @@ Deno.test("template Quick Reply: unrecognized, spoofed, numeric, and malformed b
     cancelOut.body.includes("cancelled") && d.claim.currentFlow === null,
     "Interactive CANCEL_REGISTRATION must still cancel flow",
   );
+
+  // Valid text-only fallback still works when payload is genuinely absent or null
+  for (
+    const [idx, validTextOnly] of [
+      { text: "Register Now" },
+      { payload: null, text: "Register Now" },
+    ].entries()
+  ) {
+    const dNew = new ConversationDriver(null, gw, `+91987650703${idx}`);
+    const prompt = await dNew.sendTemplateButton(validTextOnly);
+    assert(
+      prompt.type === "interactive" &&
+        dNew.claim.currentStep === "choose_language" &&
+        dNew.claim.flowData.pendingAction === "start_am27_registration",
+      "Text-only fallback must store pendingAction when payload is absent/null",
+    );
+
+    const dRet = new ConversationDriver("en", gw, `+91987650704${idx}`);
+    const start = await dRet.sendTemplateButton(validTextOnly);
+    assert(
+      dRet.claim.currentFlow === ALUMNI_MEET_2027_FLOW &&
+        dRet.claim.currentStep === "am27_collect_name" &&
+        start.body.includes("full name"),
+      "Text-only fallback must start registration when payload is absent/null",
+    );
+  }
 });

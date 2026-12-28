@@ -376,6 +376,9 @@ Deno.test("extractInboundInteractiveReply parses button_reply and list_reply saf
 });
 
 Deno.test("extractInboundTemplateButtonReply parses template quick reply buttons safely", () => {
+  const maxLen = META_LIMITS.MAX_BUTTON_ID_CHARS;
+
+  // 1. Valid payload and text (trimmed)
   const trimmed = extractInboundTemplateButtonReply({
     payload: " Register Now ",
     text: " Register Now ",
@@ -386,6 +389,7 @@ Deno.test("extractInboundTemplateButtonReply parses template quick reply buttons
     "Expected trimmed payload and text",
   );
 
+  // Custom payload preserved alongside visible text
   const custom = extractInboundTemplateButtonReply({
     payload: "REGISTER",
     text: "Register Now",
@@ -396,6 +400,7 @@ Deno.test("extractInboundTemplateButtonReply parses template quick reply buttons
     "Expected custom payload preserved alongside text",
   );
 
+  // Payload-only (text absent or null)
   const payloadOnly = extractInboundTemplateButtonReply({
     payload: "EVENT_REGISTER",
   });
@@ -404,7 +409,18 @@ Deno.test("extractInboundTemplateButtonReply parses template quick reply buttons
       payloadOnly.text === null,
     "Expected payload-only object accepted",
   );
+  const payloadWithNullText = extractInboundTemplateButtonReply({
+    payload: "EVENT_REGISTER",
+    text: null,
+  });
+  assert(
+    payloadWithNullText !== null &&
+      payloadWithNullText.payload === "EVENT_REGISTER" &&
+      payloadWithNullText.text === null,
+    "Expected payload with null text accepted",
+  );
 
+  // 2. Payload absent with valid text: accepted
   const textOnly = extractInboundTemplateButtonReply({
     text: "பதிவு செய்க",
   });
@@ -414,37 +430,111 @@ Deno.test("extractInboundTemplateButtonReply parses template quick reply buttons
     "Expected text-only object accepted",
   );
 
-  const oversizedPayload = extractInboundTemplateButtonReply({
-    payload: "x".repeat(META_LIMITS.MAX_BUTTON_ID_CHARS + 1),
+  // 3. Payload null with valid text: accepted
+  const nullPayload = extractInboundTemplateButtonReply({
+    payload: null,
     text: "Register Now",
   });
   assert(
-    oversizedPayload !== null && oversizedPayload.payload === null &&
-      oversizedPayload.text === "Register Now",
-    "Expected oversized payload dropped safely",
+    nullPayload !== null && nullPayload.payload === null &&
+      nullPayload.text === "Register Now",
+    "Expected null payload with valid text accepted",
   );
 
+  // 4. Explicit blank payload with valid text: rejected (no fallback)
+  for (const blank of ["", "   "]) {
+    assert(
+      extractInboundTemplateButtonReply({
+        payload: blank,
+        text: "Register Now",
+      }) === null,
+      "Expected blank payload rejected without falling back to text",
+    );
+  }
+
+  // 5. Explicit non-string payload with valid text: rejected (no fallback)
+  for (const badPayload of [12345, true, {}, []]) {
+    assert(
+      extractInboundTemplateButtonReply({
+        payload: badPayload,
+        text: "Register Now",
+      }) === null,
+      "Expected non-string payload rejected without falling back to text",
+    );
+  }
+
+  // 6. Oversized payload with valid text: rejected (no fallback)
   assert(
-    extractInboundTemplateButtonReply(null) === null,
-    "Expected null for null",
+    extractInboundTemplateButtonReply({
+      payload: "x".repeat(maxLen + 1),
+      text: "Register Now",
+    }) === null,
+    "Expected oversized payload rejected without falling back to text",
   );
+
+  // 7. Explicit blank text: rejected
+  for (const blank of ["", "   "]) {
+    assert(
+      extractInboundTemplateButtonReply({
+        payload: "REGISTER",
+        text: blank,
+      }) === null,
+      "Expected explicit blank text with payload rejected",
+    );
+    assert(
+      extractInboundTemplateButtonReply({ text: blank }) === null,
+      "Expected explicit blank text alone rejected",
+    );
+  }
+
+  // 8. Non-string text: rejected
+  for (const badText of [42, false, {}, []]) {
+    assert(
+      extractInboundTemplateButtonReply({
+        payload: "REGISTER",
+        text: badText,
+      }) === null,
+      "Expected non-string text with payload rejected",
+    );
+    assert(
+      extractInboundTemplateButtonReply({ text: badText }) === null,
+      "Expected non-string text alone rejected",
+    );
+  }
+
+  // 9. Oversized text: rejected
   assert(
-    extractInboundTemplateButtonReply("Register Now") === null,
-    "Expected null for non-object",
-  );
-  assert(
-    extractInboundTemplateButtonReply({}) === null,
-    "Expected null for empty object",
-  );
-  assert(
-    extractInboundTemplateButtonReply({ payload: "   ", text: "" }) === null,
-    "Expected null for blank payload and text",
+    extractInboundTemplateButtonReply({
+      payload: "REGISTER",
+      text: "y".repeat(maxLen + 1),
+    }) === null,
+    "Expected oversized text with payload rejected",
   );
   assert(
     extractInboundTemplateButtonReply({
-      payload: "x".repeat(META_LIMITS.MAX_BUTTON_ID_CHARS + 1),
-      text: "y".repeat(META_LIMITS.MAX_BUTTON_ID_CHARS + 1),
+      text: "y".repeat(maxLen + 1),
     }) === null,
-    "Expected null when both payload and text exceed Meta limit",
+    "Expected oversized text alone rejected",
   );
+
+  // 10. Both fields absent or invalid: rejected
+  for (
+    const invalid of [
+      null,
+      undefined,
+      "Register Now",
+      {},
+      { payload: null, text: null },
+      { payload: "   ", text: "" },
+      {
+        payload: "x".repeat(maxLen + 1),
+        text: "y".repeat(maxLen + 1),
+      },
+    ]
+  ) {
+    assert(
+      extractInboundTemplateButtonReply(invalid) === null,
+      "Expected invalid button object rejected",
+    );
+  }
 });

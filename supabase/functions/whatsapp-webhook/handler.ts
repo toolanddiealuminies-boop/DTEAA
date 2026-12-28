@@ -417,15 +417,16 @@ export function createWebhookHandler(deps: WebhookDependencies) {
             }
 
             try {
-              const { outbound, conversationChanges } = await processWhatsAppMessage({
-                claim,
-                phoneE164,
-                messageType,
-                textBody: textBody ?? undefined,
-                interactiveReply,
-                templateButtonReply,
-                store,
-              });
+              const { outbound, conversationChanges } =
+                await processWhatsAppMessage({
+                  claim,
+                  phoneE164,
+                  messageType,
+                  textBody: textBody ?? undefined,
+                  interactiveReply,
+                  templateButtonReply,
+                  store,
+                });
 
               const enqueueResult = await store.enqueueOutboxAndCompleteInbound({
                 inboundMessageId: claim.inboundMessageId,
