@@ -11,10 +11,44 @@ export const ALLOWED_DELIVERY_STATUSES: readonly DeliveryStatus[] = [
 
 const DELIVERY_STATUS_SET = new Set<string>(ALLOWED_DELIVERY_STATUSES);
 
+export const ALUMNI_MEET_2027_SLUG = "alumni-meet-2027";
+export const ALUMNI_MEET_2027_FLOW = "alumni_meet_2027";
+export const DEFAULT_WHATSAPP_DEPARTMENT = "Tool and Die";
+
+export const TSHIRT_SIZES = ["S", "M", "L", "XL", "XXL", "3XL"] as const;
+export type TshirtSize = (typeof TSHIRT_SIZES)[number];
+
+export const MAX_FAMILY_MEMBERS = 20;
+export const MIN_PASS_OUT_YEAR = 1950;
+export const MAX_PASS_OUT_YEAR = 2027;
+export const MAX_VERIFY_ATTEMPTS = 2;
+export const VERIFY_LOCKOUT_MS = 24 * 60 * 60 * 1000;
+export const DEFAULT_FLOW_TTL_MS = 24 * 60 * 60 * 1000;
+
+export type AttendanceStatus =
+  | "attending_without_family"
+  | "attending_with_family";
+
+export type WhatsAppRegistrantType = "matched_alumni" | "non_alumni";
+
+export type WhatsAppMatchStatus =
+  | "none"
+  | "phone_and_year_matched"
+  | "ambiguous_phone_match"
+  | "match_declined"
+  | "verification_failed";
+
 export type ConversationChanges = {
   preferred_language?: Locale;
   current_step?: string;
   status?: "active";
+  current_flow?: string | null;
+  update_flow?: boolean;
+  flow_data?: Record<string, unknown>;
+  update_flow_data?: boolean;
+  update_alumni_verify?: boolean;
+  alumni_verify_failed_count?: number;
+  alumni_verify_locked_until?: string | null;
 };
 
 export function normalizeCommand(value: string): string {
@@ -26,6 +60,52 @@ export function parseLanguageChoice(value: string): Locale | null {
   if (["1", "en", "english"].includes(normalized)) return "en";
   if (["2", "ta", "tamil", "தமிழ்"].includes(normalized)) return "ta";
   return null;
+}
+
+export function parseTshirtSize(value: string): TshirtSize | null {
+  const normalized = normalizeCommand(value).toUpperCase();
+  const byNumber: Record<string, TshirtSize> = {
+    "1": "S",
+    "2": "M",
+    "3": "L",
+    "4": "XL",
+    "5": "XXL",
+    "6": "3XL",
+  };
+  if (byNumber[normalized]) return byNumber[normalized];
+  if ((TSHIRT_SIZES as readonly string[]).includes(normalized)) {
+    return normalized as TshirtSize;
+  }
+  return null;
+}
+
+export function parseFamilyMemberCount(value: string): number | null {
+  const trimmed = value.trim();
+  if (!/^\d+$/.test(trimmed)) return null;
+  const count = Number(trimmed);
+  if (!Number.isSafeInteger(count)) return null;
+  return count >= 1 && count <= MAX_FAMILY_MEMBERS ? count : null;
+}
+
+export function parsePassOutYear(value: string): string | null {
+  const trimmed = value.trim();
+  if (!/^\d{4}$/.test(trimmed)) return null;
+  const year = Number(trimmed);
+  if (year < MIN_PASS_OUT_YEAR || year > MAX_PASS_OUT_YEAR) return null;
+  return trimmed;
+}
+
+export function sanitizeTextInput(
+  value: string,
+  minLen: number,
+  maxLen: number,
+  requireLetter: boolean,
+): string | null {
+  const cleaned = value.trim().replace(/\s+/g, " ");
+  if (cleaned.length < minLen || cleaned.length > maxLen) return null;
+  const pattern = requireLetter ? /\p{L}/u : /[\p{L}\p{N}]/u;
+  if (!pattern.test(cleaned)) return null;
+  return cleaned;
 }
 
 export function isValidE164(value: string): boolean {
@@ -46,30 +126,32 @@ export function languagePrompt(): string {
 export function mainMenu(locale: Locale): string {
   if (locale === "ta") {
     return [
-      "DTEAA-க்கு வரவேற்கிறோம்!",
-      "உங்களுக்கு எவ்வாறு உதவலாம்?",
+      "வணக்கம்! DTEAA WhatsApp உதவியாளருக்கு வரவேற்கிறோம்.",
       "",
-      "1. முன்னாள் மாணவராகப் பதிவு செய்ய",
-      "2. ALUMNI MEET 2027-க்கு பதிவு செய்ய",
-      "3. எனது விவரங்களைப் புதுப்பிக்க",
-      "4. தன்னார்வலரிடம் பேச",
-      "5. பொதுவான கேள்விகள்",
+      "🎉 ALUMNI MEET 2027",
+      "📅 17 ஜனவரி 2027 (ஞாயிறு)",
+      "📍 Sentha Mahal, Dindigul, Tamil Nadu",
       "",
-      "முதன்மை மெனுவுக்குத் திரும்ப MENU என அனுப்பவும்.",
+      "1. ALUMNI MEET 2027-க்கு பதிவு செய்ய",
+      "2. எனது பதிவை பார்க்க",
+      "3. மொழியை மாற்ற (English / தமிழ்)",
+      "",
+      "எப்போது வேண்டுமானாலும் முதன்மை மெனுவுக்குத் திரும்ப MENU என அனுப்பவும்.",
     ].join("\n");
   }
 
   return [
-    "Welcome to DTEAA!",
-    "How can I help you?",
+    "Vanakkam! Welcome to the DTEAA WhatsApp assistant.",
     "",
-    "1. Register as an alumnus",
-    "2. Register for ALUMNI MEET 2027",
-    "3. Update my details",
-    "4. Talk to a volunteer",
-    "5. General questions",
+    "🎉 ALUMNI MEET 2027",
+    "📅 17 January 2027 (Sunday)",
+    "📍 Sentha Mahal, Dindigul, Tamil Nadu",
     "",
-    "Reply MENU at any time to see these options again.",
+    "1. Register for ALUMNI MEET 2027",
+    "2. View my registration",
+    "3. Change language (English / தமிழ்)",
+    "",
+    "Reply MENU at any time to return here.",
   ].join("\n");
 }
 
@@ -97,8 +179,8 @@ export function phaseOneOptionReply(locale: Locale, option: string): string {
 
 export function unsupportedMessageReply(locale: Locale): string {
   return locale === "ta"
-    ? "தற்போது உரைச் செய்திகளை மட்டுமே கையாள முடியும். தயவுசெய்து உங்கள் செய்தியை எழுத்தாக அனுப்பவும் அல்லது MENU என அனுப்பவும்."
-    : "For now, I can process text messages only. Please type your message or reply MENU.";
+    ? "தற்போது உரைச் செய்திகள் மற்றும் மெனு / பொத்தான் தேர்வுகளை மட்டுமே கையாள முடியும். தயவுசெய்து உங்கள் செய்தியை எழுத்தாக அனுப்பவும் அல்லது MENU என அனுப்பவும்."
+    : "For now, I can process text messages and menu/button selections only. Please type your message or reply MENU.";
 }
 
 export function fallbackReply(locale: Locale): string {

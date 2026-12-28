@@ -1,5 +1,4 @@
 import {
-  computePhaseOneReply,
   constantTimeTokenEqual,
   isAllowedDeliveryStatus,
   isValidE164,
@@ -7,6 +6,8 @@ import {
   readRequestBodyWithLimit,
   verifyMetaSignature,
 } from "./helpers.ts";
+import { extractInboundInteractiveReply } from "./interactive.ts";
+import { processWhatsAppMessage } from "./registration_flow.ts";
 import {
   WhatsAppStoreError,
   type OutboxItem,
@@ -19,13 +20,22 @@ export const DEFAULT_LEASE_SECONDS = 60;
 export const DEFAULT_MAX_ATTEMPTS = 5;
 export const DEFAULT_DRAIN_LIMIT = 5;
 export const DEFAULT_BASE_BACKOFF_SECONDS = 30;
+export const DEFAULT_BUSY_RETRY_ATTEMPTS = 5;
+export const DEFAULT_BUSY_RETRY_DELAY_MS = 150;
 
-export type WhatsAppTextMessage = {
+export type WhatsAppInboundMessage = {
   from?: string;
   id?: string;
   type?: string;
   text?: { body?: string };
+  interactive?: {
+    type?: string;
+    button_reply?: { id?: string; title?: string };
+    list_reply?: { id?: string; title?: string; description?: string };
+  };
 };
+
+export type WhatsAppTextMessage = WhatsAppInboundMessage;
 
 export type WhatsAppStatus = {
   id?: string;
@@ -56,6 +66,8 @@ export type WebhookConfig = {
   maxAttempts?: number;
   drainLimit?: number;
   baseBackoffSeconds?: number;
+  busyRetryAttempts?: number;
+  busyRetryDelayMs?: number;
 };
 
 export type WebhookDependencies = {
@@ -100,7 +112,12 @@ async function dispatchSingleOutboxItem(
   item: OutboxItem,
   baseBackoffSeconds: number,
 ): Promise<"sent" | "retried" | "failed" | "lost_lease"> {
-  const sendResult = await sender.sendText(item.recipientPhoneE164, item.textBody);
+  const sendResult = item.messageType === "interactive" && item.interactivePayload
+    ? await sender.sendInteractive(
+      item.recipientPhoneE164,
+      item.interactivePayload,
+    )
+    : await sender.sendText(item.recipientPhoneE164, item.textBody);
   if (sendResult.ok) {
     const completion = await store.completeOutboxSent(
       item.outboxId,
@@ -283,6 +300,8 @@ export function createWebhookHandler(deps: WebhookDependencies) {
     const maxAttempts = config.maxAttempts ?? DEFAULT_MAX_ATTEMPTS;
     const drainLimit = config.drainLimit ?? DEFAULT_DRAIN_LIMIT;
     const baseBackoffSeconds = config.baseBackoffSeconds ?? DEFAULT_BASE_BACKOFF_SECONDS;
+    const busyRetryAttempts = Math.max(0, config.busyRetryAttempts ?? DEFAULT_BUSY_RETRY_ATTEMPTS);
+    const busyRetryDelayMs = Math.max(1, config.busyRetryDelayMs ?? DEFAULT_BUSY_RETRY_DELAY_MS);
     const newlyEnqueuedOutboxIds: string[] = [];
 
     try {
@@ -338,36 +357,80 @@ export function createWebhookHandler(deps: WebhookDependencies) {
             const textBody = messageType === "text" && typeof message.text?.body === "string"
               ? message.text.body
               : null;
+            const interactiveReply = messageType === "interactive"
+              ? extractInboundInteractiveReply(message.interactive)
+              : null;
+            const inboundInteractivePayload = interactiveReply
+              ? { type: interactiveReply.type, id: interactiveReply.id }
+              : null;
 
-            const claim = await store.claimInboundMessage({
+            let claim = await store.claimInboundMessage({
               phoneE164,
               providerMessageId: message.id,
               messageType,
               textBody,
+              interactivePayload: inboundInteractivePayload,
               leaseSeconds,
               maxAttempts,
             });
+
+            // Briefly wait and retry if another message from the same conversation
+            // currently holds an active processing lease.
+            for (
+              let busyAttempt = 0;
+              !claim.claimed &&
+              claim.claimOutcome === "conversation_busy" &&
+              busyAttempt < busyRetryAttempts;
+              busyAttempt += 1
+            ) {
+              await new Promise((resolve) => setTimeout(resolve, busyRetryDelayMs));
+              claim = await store.claimInboundMessage({
+                phoneE164,
+                providerMessageId: message.id,
+                messageType,
+                textBody,
+                interactivePayload: inboundInteractivePayload,
+                leaseSeconds,
+                maxAttempts,
+              });
+            }
+
+            if (!claim.claimed && claim.claimOutcome === "conversation_busy") {
+              throw new Error("conversation_busy");
+            }
 
             if (!claim.claimed || !claim.inboundMessageId || !claim.claimToken) {
               continue;
             }
 
             try {
-              const { reply, conversationChanges } = computePhaseOneReply(
-                claim.preferredLanguage,
+              const { outbound, conversationChanges } = await processWhatsAppMessage({
+                claim,
+                phoneE164,
                 messageType,
-                textBody ?? undefined,
-              );
+                textBody: textBody ?? undefined,
+                interactiveReply,
+                store,
+              });
 
               const enqueueResult = await store.enqueueOutboxAndCompleteInbound({
                 inboundMessageId: claim.inboundMessageId,
                 claimToken: claim.claimToken,
                 conversationId: claim.conversationId,
                 recipientPhoneE164: phoneE164,
-                replyBody: reply,
+                replyBody: outbound.body,
+                messageType: outbound.type,
+                interactivePayload: outbound.type === "interactive"
+                  ? outbound.interactive
+                  : null,
                 conversationChanges,
+                expectedStateVersion: claim.stateVersion,
                 maxAttempts,
               });
+
+              if (enqueueResult.stateConflict) {
+                throw new Error("conversation_state_conflict");
+              }
 
               if (enqueueResult.enqueued && enqueueResult.outboxId && !enqueueResult.alreadyExisted) {
                 newlyEnqueuedOutboxIds.push(enqueueResult.outboxId);

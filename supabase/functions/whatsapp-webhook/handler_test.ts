@@ -1,16 +1,29 @@
 import {
   bytesToHex,
   calculateBackoffSeconds,
-  fallbackReply,
   isValidDeliveryStatusTransition,
-  languagePrompt,
-  mainMenu,
-  phaseOneOptionReply,
   unsupportedMessageReply,
+  type AttendanceStatus,
   type DeliveryStatus,
   type Locale,
+  type TshirtSize,
+  type WhatsAppRegistrantType,
 } from "./helpers.ts";
+import {
+  INTERACTIVE_IDS,
+  buildLanguagePromptMessage,
+  buildMainMenuMessage,
+  buildTshirtListMessage,
+  type WhatsAppInteractivePayload,
+} from "./interactive.ts";
 import { createWebhookHandler, dispatchOutboxBatch } from "./handler.ts";
+import type {
+  AlumniPhoneLookupResult,
+  CreateWhatsAppRegistrationInput,
+  CreateWhatsAppRegistrationResult,
+  WhatsAppEventStatus,
+  WhatsAppRegistrationSummary,
+} from "./registration_flow.ts";
 import {
   WhatsAppStoreError,
   createSupabaseWhatsAppStore,
@@ -130,6 +143,12 @@ type ConvRecord = {
   phoneE164: string;
   preferredLanguage: Locale | null;
   currentStep: string;
+  currentFlow: string | null;
+  flowData: Record<string, unknown>;
+  flowUpdatedAt: string | null;
+  stateVersion: number;
+  alumniVerifyFailedCount: number;
+  alumniVerifyLockedUntil: string | null;
   status: "active" | "closed" | "handed_off";
   lastInboundAt: number;
   lastOutboundAt: number | null;
@@ -142,6 +161,7 @@ type MsgRecord = {
   direction: "inbound" | "outbound";
   messageType: string;
   textBody: string | null;
+  interactivePayload: Record<string, unknown> | null;
   processingStatus: "received" | "processing" | "processed" | "failed";
   claimToken: string | null;
   leaseExpiresAt: number | null;
@@ -156,7 +176,9 @@ type OutboxRecord = {
   conversationId: string;
   inboundMessageId: string;
   recipientPhoneE164: string;
+  messageType: "text" | "interactive";
   textBody: string;
+  interactivePayload: WhatsAppInteractivePayload | null;
   status: "pending" | "dispatching" | "sent" | "failed";
   attemptCount: number;
   maxAttempts: number;
@@ -174,14 +196,46 @@ type PendingStatusRecord = {
   statusTimestamp: string | null;
 };
 
+type MockAlumniProfile = {
+  userId: string;
+  alumniId: string;
+  fullName: string;
+  department: string | null;
+  passOutYear: string;
+  phoneE164: string;
+  status: "verified" | "pending" | "rejected";
+};
+
+type StoredWhatsAppReg = WhatsAppRegistrationSummary & {
+  eventSlug: string;
+  matchedUserId: string | null;
+  matchStatus: string;
+  preferredLanguage: Locale;
+  sourceInboundMessageId: string | null;
+};
+
 // Synchronous JS state transitions faithfully mirror Postgres row-level locking
-// and UNIQUE constraints in 20261227010000_whatsapp_chatbot_phase1_hardening.sql.
+// and UNIQUE constraints in 20261227010000 & 20261227030000 migrations.
 class InMemoryWhatsAppStore implements WhatsAppStore {
   nowMs = Date.parse("2026-12-27T12:00:00.000Z");
   conversations = new Map<string, ConvRecord>();
   messages = new Map<string, MsgRecord>();
   outbox = new Map<string, OutboxRecord>();
   pendingStatuses = new Map<string, PendingStatusRecord>();
+  eventStatus: WhatsAppEventStatus = {
+    eventFound: true,
+    slug: "alumni-meet-2027",
+    title: "ALUMNI MEET 2027",
+    eventDate: "2027-01-17",
+    location: "Sentha Mahal, Dindigul, Tamil Nadu",
+    isActive: true,
+    registrationDeadline: "2027-01-16T12:30:00.000Z",
+    isOpen: true,
+  };
+  alumniProfiles: MockAlumniProfile[] = [];
+  webRegisteredUserIds = new Set<string>();
+  whatsappRegistrations: StoredWhatsAppReg[] = [];
+  private regCounter = 0;
 
   advanceSeconds(seconds: number) {
     this.nowMs += seconds * 1000;
@@ -231,6 +285,12 @@ class InMemoryWhatsAppStore implements WhatsAppStore {
         phoneE164: input.phoneE164,
         preferredLanguage: null,
         currentStep: "choose_language",
+        currentFlow: null,
+        flowData: {},
+        flowUpdatedAt: null,
+        stateVersion: 0,
+        alumniVerifyFailedCount: 0,
+        alumniVerifyLockedUntil: null,
         status: "active",
         lastInboundAt: this.nowMs,
         lastOutboundAt: null,
@@ -240,8 +300,42 @@ class InMemoryWhatsAppStore implements WhatsAppStore {
       conv.lastInboundAt = Math.max(conv.lastInboundAt, this.nowMs);
     }
 
+    const baseState = () => ({
+      conversationId: conv!.id,
+      preferredLanguage: conv!.preferredLanguage,
+      currentStep: conv!.currentStep,
+      conversationStatus: conv!.status,
+      currentFlow: conv!.currentFlow,
+      flowData: { ...conv!.flowData },
+      flowUpdatedAt: conv!.flowUpdatedAt,
+      stateVersion: conv!.stateVersion,
+      alumniVerifyFailedCount: conv!.alumniVerifyFailedCount,
+      alumniVerifyLockedUntil: conv!.alumniVerifyLockedUntil,
+    });
+
+    const isConversationBusy = (excludeProviderId: string) =>
+      Array.from(this.messages.values()).some(
+        (m) =>
+          m.conversationId === conv!.id &&
+          m.direction === "inbound" &&
+          m.providerMessageId !== excludeProviderId &&
+          m.processingStatus === "processing" &&
+          m.leaseExpiresAt !== null &&
+          m.leaseExpiresAt > this.nowMs,
+      );
+
     const existing = this.messages.get(input.providerMessageId);
     if (!existing) {
+      if (isConversationBusy(input.providerMessageId)) {
+        return {
+          claimed: false,
+          claimOutcome: "conversation_busy",
+          ...baseState(),
+          inboundMessageId: null,
+          claimToken: null,
+          processingAttempts: 0,
+        };
+      }
       const id = crypto.randomUUID();
       const token = crypto.randomUUID();
       this.messages.set(input.providerMessageId, {
@@ -251,6 +345,7 @@ class InMemoryWhatsAppStore implements WhatsAppStore {
         direction: "inbound",
         messageType: input.messageType,
         textBody: input.textBody,
+        interactivePayload: input.interactivePayload ?? null,
         processingStatus: "processing",
         claimToken: token,
         leaseExpiresAt: this.nowMs + input.leaseSeconds * 1000,
@@ -262,10 +357,7 @@ class InMemoryWhatsAppStore implements WhatsAppStore {
       return {
         claimed: true,
         claimOutcome: "claimed",
-        conversationId: conv.id,
-        preferredLanguage: conv.preferredLanguage,
-        currentStep: conv.currentStep,
-        conversationStatus: conv.status,
+        ...baseState(),
         inboundMessageId: id,
         claimToken: token,
         processingAttempts: 1,
@@ -276,10 +368,7 @@ class InMemoryWhatsAppStore implements WhatsAppStore {
       return {
         claimed: false,
         claimOutcome: "conflict_non_inbound",
-        conversationId: conv.id,
-        preferredLanguage: conv.preferredLanguage,
-        currentStep: conv.currentStep,
-        conversationStatus: conv.status,
+        ...baseState(),
         inboundMessageId: null,
         claimToken: null,
         processingAttempts: 0,
@@ -292,10 +381,7 @@ class InMemoryWhatsAppStore implements WhatsAppStore {
       return {
         claimed: false,
         claimOutcome: "duplicate_already_enqueued",
-        conversationId: conv.id,
-        preferredLanguage: conv.preferredLanguage,
-        currentStep: conv.currentStep,
-        conversationStatus: conv.status,
+        ...baseState(),
         inboundMessageId: existing.id,
         claimToken: null,
         processingAttempts: existing.processingAttempts,
@@ -306,10 +392,7 @@ class InMemoryWhatsAppStore implements WhatsAppStore {
       return {
         claimed: false,
         claimOutcome: "duplicate_processed",
-        conversationId: conv.id,
-        preferredLanguage: conv.preferredLanguage,
-        currentStep: conv.currentStep,
-        conversationStatus: conv.status,
+        ...baseState(),
         inboundMessageId: existing.id,
         claimToken: null,
         processingAttempts: existing.processingAttempts,
@@ -324,10 +407,7 @@ class InMemoryWhatsAppStore implements WhatsAppStore {
       return {
         claimed: false,
         claimOutcome: "in_flight",
-        conversationId: conv.id,
-        preferredLanguage: conv.preferredLanguage,
-        currentStep: conv.currentStep,
-        conversationStatus: conv.status,
+        ...baseState(),
         inboundMessageId: existing.id,
         claimToken: null,
         processingAttempts: existing.processingAttempts,
@@ -341,10 +421,18 @@ class InMemoryWhatsAppStore implements WhatsAppStore {
       return {
         claimed: false,
         claimOutcome: "max_attempts_exceeded",
-        conversationId: conv.id,
-        preferredLanguage: conv.preferredLanguage,
-        currentStep: conv.currentStep,
-        conversationStatus: conv.status,
+        ...baseState(),
+        inboundMessageId: existing.id,
+        claimToken: null,
+        processingAttempts: existing.processingAttempts,
+      };
+    }
+
+    if (isConversationBusy(input.providerMessageId)) {
+      return {
+        claimed: false,
+        claimOutcome: "conversation_busy",
+        ...baseState(),
         inboundMessageId: existing.id,
         claimToken: null,
         processingAttempts: existing.processingAttempts,
@@ -360,10 +448,7 @@ class InMemoryWhatsAppStore implements WhatsAppStore {
     return {
       claimed: true,
       claimOutcome: "reclaimed",
-      conversationId: conv.id,
-      preferredLanguage: conv.preferredLanguage,
-      currentStep: conv.currentStep,
-      conversationStatus: conv.status,
+      ...baseState(),
       inboundMessageId: existing.id,
       claimToken: token,
       processingAttempts: existing.processingAttempts,
@@ -379,12 +464,19 @@ class InMemoryWhatsAppStore implements WhatsAppStore {
       msg.claimToken !== input.claimToken ||
       msg.processingStatus !== "processing"
     ) {
-      return { enqueued: false, outboxId: null, alreadyExisted: false };
+      return { enqueued: false, outboxId: null, alreadyExisted: false, stateConflict: false };
     }
 
     const conv = Array.from(this.conversations.values()).find(
       (c) => c.id === input.conversationId,
     );
+    if (
+      conv &&
+      input.expectedStateVersion !== undefined &&
+      conv.stateVersion !== input.expectedStateVersion
+    ) {
+      return { enqueued: false, outboxId: null, alreadyExisted: false, stateConflict: true };
+    }
     const e164Re = /^[+][1-9][0-9]{7,14}$/;
     if (!e164Re.test(input.recipientPhoneE164)) {
       throw new WhatsAppStoreError("Check constraint violation", {
@@ -426,14 +518,32 @@ class InMemoryWhatsAppStore implements WhatsAppStore {
       });
     }
     if (conv) {
-      if (input.conversationChanges.preferred_language) {
-        conv.preferredLanguage = input.conversationChanges.preferred_language;
-      }
-      if (input.conversationChanges.current_step) {
-        conv.currentStep = input.conversationChanges.current_step;
-      }
-      if (input.conversationChanges.status) {
-        conv.status = input.conversationChanges.status;
+      const c = input.conversationChanges;
+      const shouldUpdate = Boolean(
+        c.preferred_language ||
+        c.current_step ||
+        c.status ||
+        c.update_flow ||
+        c.update_flow_data ||
+        c.update_alumni_verify,
+      );
+      if (shouldUpdate) {
+        if (c.preferred_language) conv.preferredLanguage = c.preferred_language;
+        if (c.current_step) conv.currentStep = c.current_step;
+        if (c.status) conv.status = c.status;
+        if (c.update_flow) conv.currentFlow = c.current_flow ?? null;
+        if (c.update_flow_data) conv.flowData = { ...(c.flow_data ?? {}) };
+        if (c.update_flow || c.update_flow_data) {
+          conv.flowUpdatedAt =
+            conv.currentFlow === null && Object.keys(conv.flowData).length === 0
+              ? null
+              : new Date(this.nowMs).toISOString();
+        }
+        if (c.update_alumni_verify) {
+          conv.alumniVerifyFailedCount = Math.max(0, c.alumni_verify_failed_count ?? 0);
+          conv.alumniVerifyLockedUntil = c.alumni_verify_locked_until ?? null;
+        }
+        conv.stateVersion += 1;
       }
     }
 
@@ -444,13 +554,27 @@ class InMemoryWhatsAppStore implements WhatsAppStore {
       outboxId = existingOb.id;
       alreadyExisted = true;
     } else {
+      const msgType = input.messageType === "interactive" ? "interactive" : "text";
+      const interactivePayload = msgType === "interactive"
+        ? (input.interactivePayload ?? null)
+        : null;
+      if (msgType === "interactive" && !interactivePayload) {
+        throw new WhatsAppStoreError("Check constraint violation", {
+          operation: "enqueue_whatsapp_outbox_and_complete_inbound_v3",
+          code: "23514",
+          constraint: "whatsapp_outbox_payload_consistency_check",
+          relation: "whatsapp_outbox",
+        });
+      }
       outboxId = crypto.randomUUID();
       this.outbox.set(outboxId, {
         id: outboxId,
         conversationId: input.conversationId,
         inboundMessageId: input.inboundMessageId,
         recipientPhoneE164: input.recipientPhoneE164,
+        messageType: msgType,
         textBody: input.replyBody,
+        interactivePayload,
         status: "pending",
         attemptCount: 0,
         maxAttempts: input.maxAttempts,
@@ -466,7 +590,7 @@ class InMemoryWhatsAppStore implements WhatsAppStore {
     msg.processingStatus = "processed";
     msg.leaseExpiresAt = null;
     msg.lastError = null;
-    return { enqueued: true, outboxId, alreadyExisted };
+    return { enqueued: true, outboxId, alreadyExisted, stateConflict: false };
   }
 
   async markInboundFailed(
@@ -536,7 +660,9 @@ class InMemoryWhatsAppStore implements WhatsAppStore {
         conversationId: ob.conversationId,
         inboundMessageId: ob.inboundMessageId,
         recipientPhoneE164: ob.recipientPhoneE164,
+        messageType: ob.messageType,
         textBody: ob.textBody,
+        interactivePayload: ob.interactivePayload,
         claimToken: token,
         attemptCount: ob.attemptCount,
         maxAttempts: ob.maxAttempts,
@@ -571,8 +697,11 @@ class InMemoryWhatsAppStore implements WhatsAppStore {
         conversationId: ob.conversationId,
         providerMessageId,
         direction: "outbound",
-        messageType: "text",
+        messageType: ob.messageType,
         textBody: ob.textBody,
+        interactivePayload: ob.interactivePayload
+          ? (ob.interactivePayload as unknown as Record<string, unknown>)
+          : null,
         processingStatus: "processed",
         claimToken: null,
         leaseExpiresAt: null,
@@ -663,17 +792,198 @@ class InMemoryWhatsAppStore implements WhatsAppStore {
     }
     return "buffered_pending";
   }
+
+  async getEventStatus(_eventSlug: string): Promise<WhatsAppEventStatus> {
+    return { ...this.eventStatus };
+  }
+
+  async getRegistrationByPhone(
+    eventSlug: string,
+    phoneE164: string,
+  ): Promise<WhatsAppRegistrationSummary | null> {
+    const found = this.whatsappRegistrations.find(
+      (r) => r.eventSlug === eventSlug && r.phoneE164 === phoneE164,
+    );
+    return found ? { ...found } : null;
+  }
+
+  async lookupAlumniByPhone(
+    _eventSlug: string,
+    phoneE164: string,
+  ): Promise<AlumniPhoneLookupResult> {
+    const matches = this.alumniProfiles.filter(
+      (p) => p.phoneE164 === phoneE164 && (p.status === "verified" || p.status === "pending"),
+    );
+    if (matches.length !== 1) {
+      return {
+        matchCount: matches.length,
+        matchedUserId: null,
+        matchedAlumniId: null,
+        fullName: null,
+        departmentCandidate: null,
+        passOutYear: null,
+        hasWebRegistration: false,
+      };
+    }
+    const p = matches[0];
+    return {
+      matchCount: 1,
+      matchedUserId: p.userId,
+      matchedAlumniId: p.alumniId,
+      fullName: p.fullName,
+      departmentCandidate: p.department,
+      passOutYear: p.passOutYear,
+      hasWebRegistration: this.webRegisteredUserIds.has(p.userId),
+    };
+  }
+
+  async createWhatsAppEventRegistration(
+    input: CreateWhatsAppRegistrationInput,
+  ): Promise<CreateWhatsAppRegistrationResult> {
+    if (!this.eventStatus.eventFound || !this.eventStatus.isOpen) {
+      return {
+        outcome: "event_closed",
+        registrationId: null,
+        registrationCode: null,
+        fullName: null,
+        department: null,
+        passOutYear: null,
+        attendanceStatus: null,
+        familyMemberCount: null,
+        totalParticipants: null,
+        tshirtSize: null,
+        createdAt: null,
+      };
+    }
+
+    const existingPhone = this.whatsappRegistrations.find(
+      (r) => r.eventSlug === input.eventSlug && r.phoneE164 === input.phoneE164,
+    );
+    if (existingPhone) {
+      const isIdempotentRetry =
+        input.sourceInboundMessageId !== null &&
+        existingPhone.sourceInboundMessageId === input.sourceInboundMessageId;
+      return {
+        outcome: isIdempotentRetry ? "created" : "already_registered_whatsapp",
+        registrationId: existingPhone.id,
+        registrationCode: existingPhone.registrationCode,
+        fullName: existingPhone.fullName,
+        department: existingPhone.department,
+        passOutYear: existingPhone.passOutYear,
+        attendanceStatus: existingPhone.attendanceStatus,
+        familyMemberCount: existingPhone.familyMemberCount,
+        totalParticipants: existingPhone.totalParticipants,
+        tshirtSize: existingPhone.tshirtSize,
+        createdAt: existingPhone.createdAt,
+      };
+    }
+
+    if (input.registrantType === "matched_alumni" && input.matchedUserId) {
+      if (this.webRegisteredUserIds.has(input.matchedUserId)) {
+        return {
+          outcome: "already_registered_web",
+          registrationId: null,
+          registrationCode: null,
+          fullName: null,
+          department: null,
+          passOutYear: null,
+          attendanceStatus: null,
+          familyMemberCount: null,
+          totalParticipants: null,
+          tshirtSize: null,
+          createdAt: null,
+        };
+      }
+      const existingUser = this.whatsappRegistrations.find(
+        (r) => r.eventSlug === input.eventSlug && r.matchedUserId === input.matchedUserId,
+      );
+      if (existingUser) {
+        return {
+          outcome: "already_registered_matched_alumni",
+          registrationId: existingUser.id,
+          registrationCode: existingUser.registrationCode,
+          fullName: existingUser.fullName,
+          department: existingUser.department,
+          passOutYear: existingUser.passOutYear,
+          attendanceStatus: existingUser.attendanceStatus,
+          familyMemberCount: existingUser.familyMemberCount,
+          totalParticipants: existingUser.totalParticipants,
+          tshirtSize: existingUser.tshirtSize,
+          createdAt: existingUser.createdAt,
+        };
+      }
+    }
+
+    this.regCounter += 1;
+    const reg: StoredWhatsAppReg = {
+      id: `wa-reg-${this.regCounter}`,
+      eventSlug: input.eventSlug,
+      registrationCode: `AM27-WA-${String(this.regCounter).padStart(6, "0")}`,
+      registrantType: input.registrantType as WhatsAppRegistrantType,
+      matchedUserId: input.matchedUserId,
+      matchedAlumniId: input.matchedAlumniId,
+      matchStatus: input.matchStatus,
+      fullName: input.fullName,
+      department: input.department,
+      passOutYear: input.passOutYear,
+      phoneE164: input.phoneE164,
+      attendanceStatus: input.attendanceStatus as AttendanceStatus,
+      familyMemberCount: input.familyMemberCount,
+      totalParticipants: 1 + input.familyMemberCount,
+      tshirtSize: input.tshirtSize as TshirtSize,
+      preferredLanguage: input.preferredLanguage,
+      sourceInboundMessageId: input.sourceInboundMessageId,
+      createdAt: new Date(this.nowMs).toISOString(),
+    };
+    this.whatsappRegistrations.push(reg);
+
+    return {
+      outcome: "created",
+      registrationId: reg.id,
+      registrationCode: reg.registrationCode,
+      fullName: reg.fullName,
+      department: reg.department,
+      passOutYear: reg.passOutYear,
+      attendanceStatus: reg.attendanceStatus,
+      familyMemberCount: reg.familyMemberCount,
+      totalParticipants: reg.totalParticipants,
+      tshirtSize: reg.tshirtSize,
+      createdAt: reg.createdAt,
+    };
+  }
 }
 
 class RecordingSender implements WhatsAppGraphSender {
-  sent: Array<{ to: string; body: string }> = [];
+  sent: Array<{
+    to: string;
+    type: "text" | "interactive";
+    body: string;
+    interactive?: WhatsAppInteractivePayload;
+  }> = [];
   private counter = 0;
-  responder?: (to: string, body: string, callIndex: number) => Promise<SendTextResult>;
+  responder?: (
+    to: string,
+    body: string,
+    callIndex: number,
+    interactive?: WhatsAppInteractivePayload,
+  ) => Promise<SendTextResult>;
 
   async sendText(to: string, body: string): Promise<SendTextResult> {
     const index = this.sent.length;
-    this.sent.push({ to, body });
+    this.sent.push({ to, type: "text", body });
     if (this.responder) return await this.responder(to, body, index);
+    this.counter += 1;
+    return { ok: true, providerMessageId: `wamid.out.${this.counter}` };
+  }
+
+  async sendInteractive(
+    to: string,
+    interactive: WhatsAppInteractivePayload,
+  ): Promise<SendTextResult> {
+    const index = this.sent.length;
+    const body = interactive.body.text;
+    this.sent.push({ to, type: "interactive", body, interactive });
+    if (this.responder) return await this.responder(to, body, index, interactive);
     this.counter += 1;
     return { ok: true, providerMessageId: `wamid.out.${this.counter}` };
   }
@@ -699,7 +1009,7 @@ function makeHarness(overrides: {
   return { store, sender, handler };
 }
 
-function assert(condition: boolean, message: string) {
+function assert(condition: boolean, message: string): asserts condition {
   if (!condition) throw new Error(message);
 }
 
@@ -1009,46 +1319,438 @@ Deno.test("out-of-order and early delivery statuses are validated, buffered, and
   );
 });
 
-Deno.test("complete English and Tamil Phase 1 conversation flows are preserved", async () => {
+Deno.test("complete English and Tamil simplified menu flows work end-to-end", async () => {
   const { store, sender, handler } = makeHarness();
 
   // English user flow.
   const enPhone = "919876500001";
   const enSteps = [
-    { id: "en.1", type: "text", text: { body: "Hello" }, expected: languagePrompt() },
-    { id: "en.2", type: "text", text: { body: "1" }, expected: mainMenu("en") },
-    { id: "en.3", type: "text", text: { body: "2" }, expected: phaseOneOptionReply("en", "2") },
-    { id: "en.4", type: "text", text: { body: "MENU" }, expected: mainMenu("en") },
-    { id: "en.5", type: "text", text: { body: "unknown text" }, expected: fallbackReply("en") },
-    { id: "en.6", type: "image", expected: unsupportedMessageReply("en") },
+    { id: "en.1", type: "text", text: { body: "Hello" }, expected: buildLanguagePromptMessage().body },
+    { id: "en.2", type: "text", text: { body: "1" }, expected: buildMainMenuMessage("en").body },
+    { id: "en.3", type: "text", text: { body: "MENU" }, expected: buildMainMenuMessage("en").body },
+    { id: "en.4", type: "text", text: { body: "unknown text" }, expectedContains: "Please tap one of the options below" },
+    { id: "en.5", type: "image", expected: unsupportedMessageReply("en") },
   ];
 
   for (const step of enSteps) {
     const res = await handler(await signedPost(makeMessagePayload({ ...step, from: enPhone })));
     assert(res.status === 200, `Expected 200 for ${step.id}`);
     const lastSent = sender.sent[sender.sent.length - 1];
-    assert(lastSent.body === step.expected, `EN mismatch at ${step.id}`);
+    if ("expected" in step && step.expected) {
+      assert(lastSent.body === step.expected, `EN mismatch at ${step.id}`);
+    } else if ("expectedContains" in step && step.expectedContains) {
+      assert(lastSent.body.includes(step.expectedContains), `EN missing substring at ${step.id}`);
+    }
   }
   assert(store.getConversationByPhone(`+${enPhone}`)?.preferredLanguage === "en", "Expected EN preference saved");
 
   // Tamil user flow.
   const taPhone = "919876500002";
   const taSteps = [
-    { id: "ta.1", type: "text", text: { body: "Vanakkam" }, expected: languagePrompt() },
-    { id: "ta.2", type: "text", text: { body: "தமிழ்" }, expected: mainMenu("ta") },
-    { id: "ta.3", type: "text", text: { body: "1" }, expected: phaseOneOptionReply("ta", "1") },
-    { id: "ta.4", type: "text", text: { body: "வணக்கம்" }, expected: mainMenu("ta") },
-    { id: "ta.5", type: "text", text: { body: "புரியவில்லை" }, expected: fallbackReply("ta") },
-    { id: "ta.6", type: "audio", expected: unsupportedMessageReply("ta") },
+    { id: "ta.1", type: "text", text: { body: "Vanakkam" }, expected: buildLanguagePromptMessage().body },
+    { id: "ta.2", type: "text", text: { body: "தமிழ்" }, expected: buildMainMenuMessage("ta").body },
+    { id: "ta.3", type: "text", text: { body: "வணக்கம்" }, expected: buildMainMenuMessage("ta").body },
+    { id: "ta.4", type: "text", text: { body: "புரியவில்லை" }, expectedContains: "கீழே உள்ள விருப்பங்களில் ஒன்றைத் தேர்ந்தெடுக்கவும்" },
+    { id: "ta.5", type: "audio", expected: unsupportedMessageReply("ta") },
   ];
 
   for (const step of taSteps) {
     const res = await handler(await signedPost(makeMessagePayload({ ...step, from: taPhone })));
     assert(res.status === 200, `Expected 200 for ${step.id}`);
     const lastSent = sender.sent[sender.sent.length - 1];
-    assert(lastSent.body === step.expected, `TA mismatch at ${step.id}`);
+    if ("expected" in step && step.expected) {
+      assert(lastSent.body === step.expected, `TA mismatch at ${step.id}`);
+    } else if ("expectedContains" in step && step.expectedContains) {
+      assert(lastSent.body.includes(step.expectedContains), `TA missing substring at ${step.id}`);
+    }
   }
   assert(store.getConversationByPhone(`+${taPhone}`)?.preferredLanguage === "ta", "Expected TA preference saved");
+});
+
+Deno.test("webhook e2e: non-alumni registration, duplicate confirm retry, and matched alumnus flow", async () => {
+  const store = new InMemoryWhatsAppStore();
+  store.alumniProfiles.push({
+    userId: "u-alumnus-1",
+    alumniId: "DTEAA-2011-0022",
+    fullName: "Prakash Vel",
+    department: "Tool and Die",
+    passOutYear: "2011",
+    phoneE164: "+919876511111",
+    status: "verified",
+  });
+  store.alumniProfiles.push(
+    {
+      userId: "u-dup-a",
+      alumniId: "DTEAA-2010-0001",
+      fullName: "Dup A",
+      department: "DME",
+      passOutYear: "2010",
+      phoneE164: "+919876522222",
+      status: "verified",
+    },
+    {
+      userId: "u-dup-b",
+      alumniId: "DTEAA-2010-0002",
+      fullName: "Dup B",
+      department: "DTE",
+      passOutYear: "2010",
+      phoneE164: "+919876522222",
+      status: "verified",
+    },
+  );
+  const sender = new RecordingSender();
+  const { handler } = makeHarness({ store, sender });
+
+  const sendText = async (from: string, id: string, body: string) => {
+    const res = await handler(
+      await signedPost(makeMessagePayload({ id, from, type: "text", text: { body } })),
+    );
+    assert(res.status === 200, `Expected 200 for ${id}`);
+    return sender.sent[sender.sent.length - 1].body;
+  };
+
+  // 1. Non-alumni English flow with family + duplicate retry of final confirm message.
+  const guest = "919876533333";
+  await sendText(guest, "g.1", "Hi");
+  await sendText(guest, "g.2", "1"); // English
+  await sendText(guest, "g.3", "1"); // Register
+  await sendText(guest, "g.4", "Senthil Nathan");
+  await sendText(guest, "g.6", "2009");
+  await sendText(guest, "g.7", "2"); // With family
+  await sendText(guest, "g.8", "2"); // 2 family members
+  const gSummary = await sendText(guest, "g.9", "L");
+  assert(gSummary.includes("Tool and Die"), "Expected default department in summary");
+  assert(gSummary.includes("Total Attendees: 3"), "Expected total 3 in summary");
+  const gConfirm = await sendText(guest, "g.10", "1");
+  assert(gConfirm.includes("AM27-WA-000001"), "Expected confirmation code");
+  assert(store.whatsappRegistrations[0].department === "Tool and Die", "Expected default department saved");
+
+  // Exact Meta webhook retry of confirm message must be deduplicated.
+  const sentBeforeRetry = sender.sent.length;
+  await sendText(guest, "g.10", "1");
+  assert(sender.sent.length === sentBeforeRetry, "Retry must not resend confirmation");
+  assert(store.whatsappRegistrations.length === 1, "Must persist exactly 1 registration");
+
+  // Second registration attempt from same WhatsApp number is blocked with existing code.
+  const gSecondAttempt = await sendText(guest, "g.11", "1");
+  assert(gSecondAttempt.includes("already registered") && gSecondAttempt.includes("AM27-WA-000001"), "Must block duplicate WA registration");
+
+  // 2. Matched alumnus Challenge-then-Confirm does NOT modify alumni profile.
+  const alum = "919876511111";
+  const snapshotBefore = JSON.stringify(store.alumniProfiles[0]);
+  await sendText(alum, "a.1", "Hi");
+  await sendText(alum, "a.2", "1"); // English
+  const aChallenge = await sendText(alum, "a.3", "1");
+  assert(!aChallenge.includes("Prakash Vel"), "Must not leak name before challenge");
+  const aProfile = await sendText(alum, "a.4", "2011");
+  assert(aProfile.includes("Prakash Vel") && aProfile.includes("Tool and Die"), "Expected profile after challenge");
+  await sendText(alum, "a.5", "1"); // Confirm profile
+  await sendText(alum, "a.6", "1"); // Individual
+  await sendText(alum, "a.7", "M"); // T-shirt
+  const aConfirm = await sendText(alum, "a.8", "1"); // Submit
+  assert(aConfirm.includes("AM27-WA-000002"), "Expected second code for matched alumnus");
+  assert(JSON.stringify(store.alumniProfiles[0]) === snapshotBefore, "Alumni profile must remain untouched");
+
+  // 3. Ambiguous phone match leaks zero profile details and proceeds manually.
+  const amb = "919876522222";
+  await sendText(amb, "m.1", "Hi");
+  await sendText(amb, "m.2", "1");
+  const mStart = await sendText(amb, "m.3", "1");
+  assert(!mStart.includes("Dup A") && !mStart.includes("Dup B"), "Ambiguous match must leak zero PII");
+  assert(mStart.includes("full name"), "Ambiguous match must go straight to manual name entry");
+});
+
+Deno.test("webhook e2e: cross-channel web duplicate is blocked after verification", async () => {
+  const store = new InMemoryWhatsAppStore();
+  store.alumniProfiles.push({
+    userId: "u-web-1",
+    alumniId: "DTEAA-2016-0099",
+    fullName: "Anitha Krishnan",
+    department: "Tool and Die",
+    passOutYear: "2016",
+    phoneE164: "+919876544444",
+    status: "verified",
+  });
+  store.webRegisteredUserIds.add("u-web-1");
+  const sender = new RecordingSender();
+  const { handler } = makeHarness({ store, sender });
+
+  const sendText = async (id: string, body: string) => {
+    const res = await handler(
+      await signedPost(makeMessagePayload({ id, from: "919876544444", type: "text", text: { body } })),
+    );
+    assert(res.status === 200, `Expected 200 for ${id}`);
+    return sender.sent[sender.sent.length - 1].body;
+  };
+
+  await sendText("w.1", "Hi");
+  await sendText("w.2", "1");
+  const challenge = await sendText("w.3", "1");
+  assert(!challenge.includes("website") && !challenge.includes("Anitha"), "No leak before year check");
+  const after = await sendText("w.4", "2016");
+  assert(after.includes("DTEAA website"), "Must notify of existing web registration");
+  assert(store.whatsappRegistrations.length === 0, "Must not create duplicate WA registration");
+});
+
+Deno.test("H-1 webhook e2e: MENU reset cannot bypass Challenge-then-Confirm lockout", async () => {
+  const store = new InMemoryWhatsAppStore();
+  store.alumniProfiles.push({
+    userId: "u-brute",
+    alumniId: "DTEAA-2014-0088",
+    fullName: "Protected Alumnus",
+    department: "Tool and Die",
+    passOutYear: "2014",
+    phoneE164: "+919876555555",
+    status: "verified",
+  });
+  const sender = new RecordingSender();
+  const { handler } = makeHarness({ store, sender });
+
+  const sendText = async (id: string, body: string) => {
+    const res = await handler(
+      await signedPost(makeMessagePayload({ id, from: "919876555555", type: "text", text: { body } })),
+    );
+    assert(res.status === 200, `Expected 200 for ${id}`);
+    return sender.sent[sender.sent.length - 1].body;
+  };
+
+  await sendText("b.1", "Hi");
+  await sendText("b.2", "1"); // English
+  await sendText("b.3", "1"); // Start registration -> verify
+  await sendText("b.4", "2000"); // Wrong #1
+  await sendText("b.5", "MENU"); // Attempt to reset attempts via MENU
+  await sendText("b.6", "1"); // Start again
+  const rLock = await sendText("b.7", "2001"); // Wrong #2 -> locks out!
+  assert(!rLock.includes("Protected Alumnus"), "Must leak zero PII on lockout");
+  assert(store.getConversationByPhone("+919876555555")!.alumniVerifyLockedUntil !== null, "Expected DB lockout");
+
+  await sendText("b.8", "MENU");
+  const rDuringLock = await sendText("b.9", "1");
+  assert(!rDuringLock.includes("Year of Passing"), "Must skip challenge during lockout");
+  assert(rDuringLock.includes("full name"), "Must route straight to manual registration");
+});
+
+Deno.test("H-2: conversation_busy retry, optimistic state_version conflict, and confirm+cancel serialization", async () => {
+  const store = new InMemoryWhatsAppStore();
+  const sender = new RecordingSender();
+  const { handler } = makeHarness({
+    store,
+    sender,
+    config: { busyRetryAttempts: 5, busyRetryDelayMs: 5 },
+  });
+
+  const sendText = async (id: string, body: string) => {
+    const res = await handler(
+      await signedPost(makeMessagePayload({ id, from: "919876566666", type: "text", text: { body } })),
+    );
+    assert(res.status === 200, `Expected 200 for ${id}`);
+    return sender.sent[sender.sent.length - 1].body;
+  };
+
+  await sendText("c.1", "Hi");
+  await sendText("c.2", "1");
+  await sendText("c.3", "1"); // am27_collect_name
+
+  // Simulate another message holding an active lease -> busy retry waits until released.
+  const conv = store.getConversationByPhone("+919876566666")!;
+  const busyClaim = await store.claimInboundMessage({
+    phoneE164: "+919876566666",
+    providerMessageId: "c.busy.holder",
+    messageType: "text",
+    textBody: "Arun Kumar",
+    leaseSeconds: 60,
+    maxAttempts: 5,
+  });
+  assert(busyClaim.claimed, "Holder claim should succeed");
+
+  const secondPromise = handler(
+    await signedPost(makeMessagePayload({ id: "c.4", from: "919876566666", type: "text", text: { body: "2015" } })),
+  );
+
+  // Release holder after committing fullName -> c.4 must pick up updated state and save passOutYear!
+  setTimeout(async () => {
+    await store.enqueueOutboxAndCompleteInbound({
+      inboundMessageId: busyClaim.inboundMessageId!,
+      claimToken: busyClaim.claimToken!,
+      conversationId: busyClaim.conversationId,
+      recipientPhoneE164: "+919876566666",
+      replyBody: "Please enter year of passing",
+      conversationChanges: {
+        current_step: "am27_collect_passout_year",
+        current_flow: "alumni_meet_2027",
+        update_flow: true,
+        flow_data: { ...conv.flowData, fullName: "Arun Kumar", department: "Tool and Die" },
+        update_flow_data: true,
+      },
+      expectedStateVersion: busyClaim.stateVersion,
+      maxAttempts: 5,
+    });
+  }, 10);
+
+  const secondRes = await secondPromise;
+  assert(secondRes.status === 200, "Second message should succeed after busy retry");
+  assert(conv.flowData.fullName === "Arun Kumar", "fullName must not be clobbered");
+  assert(conv.flowData.department === "Tool and Die", "department must be defaulted to Tool and Die");
+  assert(conv.flowData.passOutYear === "2015", "passOutYear must be saved after holder commits");
+
+  // Direct optimistic state_version conflict check.
+  const stale = await store.enqueueOutboxAndCompleteInbound({
+    inboundMessageId: "nonexistent",
+    claimToken: "tok",
+    conversationId: conv.id,
+    recipientPhoneE164: "+919876566666",
+    replyBody: "stale",
+    conversationChanges: { current_step: "main_menu" },
+    expectedStateVersion: 0,
+    maxAttempts: 5,
+  });
+  assert(!stale.enqueued, "Stale enqueue must fail");
+
+  const conflictClaim = await store.claimInboundMessage({
+    phoneE164: "+919876566666",
+    providerMessageId: "c.conflict.1",
+    messageType: "text",
+    textBody: "2015",
+    leaseSeconds: 60,
+    maxAttempts: 5,
+  });
+  const conflictRes = await store.enqueueOutboxAndCompleteInbound({
+    inboundMessageId: conflictClaim.inboundMessageId!,
+    claimToken: conflictClaim.claimToken!,
+    conversationId: conflictClaim.conversationId,
+    recipientPhoneE164: "+919876566666",
+    replyBody: "conflict",
+    conversationChanges: { current_step: "am27_attendance_type" },
+    expectedStateVersion: conflictClaim.stateVersion - 1,
+    maxAttempts: 5,
+  });
+  assert(!conflictRes.enqueued && conflictRes.stateConflict, "Expected stateConflict=true for stale state_version");
+  await store.markInboundFailed(conflictClaim.inboundMessageId!, conflictClaim.claimToken!, "conversation_state_conflict");
+
+  // M-2: idempotent retry of createWhatsAppEventRegistration with same sourceInboundMessageId returns 'created'.
+  const firstReg = await store.createWhatsAppEventRegistration({
+    eventSlug: "alumni-meet-2027",
+    conversationId: conv.id,
+    phoneE164: "+919876566666",
+    registrantType: "non_alumni",
+    matchedUserId: null,
+    matchedAlumniId: null,
+    matchStatus: "none",
+    fullName: "Arun Kumar",
+    department: "Tool and Die",
+    passOutYear: "2015",
+    attendanceStatus: "attending_without_family",
+    familyMemberCount: 0,
+    tshirtSize: "L",
+    preferredLanguage: "en",
+    sourceInboundMessageId: "inb-msg-confirm-99",
+  });
+  assert(firstReg.outcome === "created", "Expected created on first insert");
+  const retryReg = await store.createWhatsAppEventRegistration({
+    eventSlug: "alumni-meet-2027",
+    conversationId: conv.id,
+    phoneE164: "+919876566666",
+    registrantType: "non_alumni",
+    matchedUserId: null,
+    matchedAlumniId: null,
+    matchStatus: "none",
+    fullName: "Arun Kumar",
+    department: "Tool and Die",
+    passOutYear: "2015",
+    attendanceStatus: "attending_without_family",
+    familyMemberCount: 0,
+    tshirtSize: "L",
+    preferredLanguage: "en",
+    sourceInboundMessageId: "inb-msg-confirm-99",
+  });
+  assert(retryReg.outcome === "created" && retryReg.registrationCode === firstReg.registrationCode, "Expected idempotent created on same sourceInboundMessageId");
+});
+
+Deno.test("createSupabaseWhatsAppStore adapter maps new Phase 2 RPCs and masks error PII", async () => {
+  const rpcCalls: Array<{ fn: string; params: Record<string, unknown> }> = [];
+  const fakeAdmin = {
+    rpc(fnName: string, params: Record<string, unknown>) {
+      rpcCalls.push({ fn: fnName, params });
+      if (fnName === "get_whatsapp_event_status") {
+        return Promise.resolve({
+          data: [{
+            event_found: true,
+            slug: "alumni-meet-2027",
+            title: "ALUMNI MEET 2027",
+            event_date: "2027-01-17",
+            location: "Sentha Mahal",
+            is_active: true,
+            registration_deadline: "2027-01-16T12:30:00Z",
+            is_open: true,
+          }],
+          error: null,
+        });
+      }
+      if (fnName === "get_whatsapp_registration_by_phone") {
+        return Promise.resolve({ data: [], error: null });
+      }
+      if (fnName === "lookup_alumni_by_whatsapp_phone") {
+        return Promise.resolve({
+          data: [{
+            match_count: 1,
+            matched_user_id: "u-1",
+            matched_alumni_id: "DTEAA-2012-0001",
+            full_name: "Test Alumnus",
+            department_candidate: "DTE",
+            pass_out_year: "2012",
+            has_web_registration: false,
+          }],
+          error: null,
+        });
+      }
+      if (fnName === "create_whatsapp_event_registration") {
+        return Promise.resolve({
+          data: [{
+            outcome: "created",
+            registration_id: "r-1",
+            registration_code: "AM27-WA-ABC123",
+            full_name: "Test Alumnus",
+            department: "DTE",
+            pass_out_year: "2012",
+            attendance_status: "attending_without_family",
+            family_member_count: 0,
+            total_participants: 1,
+            tshirt_size: "M",
+            created_at: "2026-12-27T12:00:00Z",
+          }],
+          error: null,
+        });
+      }
+      return Promise.resolve({ data: null, error: { code: "unexpected", message: fnName } });
+    },
+  } as unknown as SupabaseClient;
+
+  const store = createSupabaseWhatsAppStore(fakeAdmin);
+  const ev = await store.getEventStatus("alumni-meet-2027");
+  assert(ev.eventFound && ev.isOpen && ev.eventDate === "2027-01-17", "Event status mapping mismatch");
+  const existing = await store.getRegistrationByPhone("alumni-meet-2027", "+919876543210");
+  assert(existing === null, "Expected null when no row returned");
+  const lookup = await store.lookupAlumniByPhone("alumni-meet-2027", "+919876543210");
+  assert(lookup.matchCount === 1 && lookup.matchedAlumniId === "DTEAA-2012-0001", "Lookup mapping mismatch");
+  const created = await store.createWhatsAppEventRegistration({
+    eventSlug: "alumni-meet-2027",
+    conversationId: "c-1",
+    phoneE164: "+919876543210",
+    registrantType: "matched_alumni",
+    matchedUserId: "u-1",
+    matchedAlumniId: "DTEAA-2012-0001",
+    matchStatus: "phone_and_year_matched",
+    fullName: "Test Alumnus",
+    department: "DTE",
+    passOutYear: "2012",
+    attendanceStatus: "attending_without_family",
+    familyMemberCount: 0,
+    tshirtSize: "M",
+    preferredLanguage: "en",
+    sourceInboundMessageId: "m-1",
+  });
+  assert(created.outcome === "created" && created.registrationCode === "AM27-WA-ABC123", "Create mapping mismatch");
+  assert(rpcCalls.length === 4, "Expected 4 RPC calls");
 });
 
 Deno.test("expired final-attempt outbox lease is reaped to failed instead of stuck dispatching", async () => {
@@ -1068,7 +1770,7 @@ Deno.test("expired final-attempt outbox lease is reaped to failed instead of stu
     claimToken: claim.claimToken!,
     conversationId: claim.conversationId,
     recipientPhoneE164: "+15550000099",
-    replyBody: languagePrompt(),
+    replyBody: buildLanguagePromptMessage().body,
     conversationChanges: { current_step: "choose_language" },
     maxAttempts: 1,
   });
@@ -1104,7 +1806,7 @@ Deno.test("stale worker losing outbox lease does not miscount sent or overwrite 
     claimToken: claim.claimToken!,
     conversationId: claim.conversationId,
     recipientPhoneE164: "+15550000100",
-    replyBody: languagePrompt(),
+    replyBody: buildLanguagePromptMessage().body,
     conversationChanges: { current_step: "choose_language" },
     maxAttempts: 3,
   });
@@ -1159,7 +1861,8 @@ Deno.test("regression: first-time 'Hi', EN/TA selection, invalid language, and d
   assert(conv1!.currentStep === "choose_language", `Test 1 expected choose_language, got ${conv1!.currentStep}`);
   assert(conv1!.status === "active", `Test 1 expected active status, got ${conv1!.status}`);
   assert(store.listOutbox().length === 1, "Test 1 expected 1 outbox row");
-  assert(store.listOutbox()[0].textBody === languagePrompt(), "Test 1 expected bilingual welcome message");
+  assert(store.listOutbox()[0].textBody === buildLanguagePromptMessage().body, "Test 1 expected bilingual welcome message");
+  assert(store.listOutbox()[0].messageType === "interactive", "Test 1 expected interactive outbox row");
   assert(
     store.getMessageByProviderId("wamid.reg.1")?.processingStatus === "processed",
     "Test 1 expected inbound message to be processed",
@@ -1174,7 +1877,7 @@ Deno.test("regression: first-time 'Hi', EN/TA selection, invalid language, and d
   assert(convAfterInvalid.preferredLanguage === null, "Test 4 expected preferred_language still NULL");
   assert(convAfterInvalid.currentStep === "choose_language", "Test 4 expected choose_language");
   assert(convAfterInvalid.status === "active", "Test 4 expected active status");
-  assert(sender.sent[sender.sent.length - 1].body === languagePrompt(), "Test 4 expected bilingual retry message");
+  assert(sender.sent[sender.sent.length - 1].body === buildLanguagePromptMessage().body, "Test 4 expected bilingual retry message");
 
   // Test 2 - English selection ("1") after welcome message.
   const rEn = await handler(
@@ -1185,7 +1888,7 @@ Deno.test("regression: first-time 'Hi', EN/TA selection, invalid language, and d
   assert(convEn.preferredLanguage === "en", `Test 2 expected en, got ${String(convEn.preferredLanguage)}`);
   assert(convEn.currentStep === "main_menu", `Test 2 expected main_menu, got ${convEn.currentStep}`);
   assert(convEn.status === "active", "Test 2 expected active status");
-  assert(sender.sent[sender.sent.length - 1].body === mainMenu("en"), "Test 2 expected English main menu");
+  assert(sender.sent[sender.sent.length - 1].body === buildMainMenuMessage("en").body, "Test 2 expected English main menu");
 
   // Test 5 - Duplicate webhook delivery does not create a duplicate outbound reply.
   const sentBeforeDup = sender.sent.length;
@@ -1211,7 +1914,7 @@ Deno.test("regression: first-time 'Hi', EN/TA selection, invalid language, and d
   assert(convTa.preferredLanguage === "ta", `Test 3 expected ta, got ${String(convTa.preferredLanguage)}`);
   assert(convTa.currentStep === "main_menu", `Test 3 expected main_menu, got ${convTa.currentStep}`);
   assert(convTa.status === "active", "Test 3 expected active status");
-  assert(sender.sent[sender.sent.length - 1].body === mainMenu("ta"), "Test 3 expected Tamil main menu");
+  assert(sender.sent[sender.sent.length - 1].body === buildMainMenuMessage("ta").body, "Test 3 expected Tamil main menu");
 });
 
 Deno.test("regression: SQLSTATE 23514 logs safe constraint metadata without PII and keeps message failed", async () => {
@@ -1225,7 +1928,7 @@ Deno.test("regression: SQLSTATE 23514 logs safe constraint metadata without PII 
     let markedFailedErrorCode = "";
     const fakeAdmin = {
       rpc(fnName: string, params: Record<string, unknown>) {
-        if (fnName === "claim_whatsapp_inbound_message") {
+        if (fnName === "claim_whatsapp_inbound_message_v3") {
           return Promise.resolve({
             data: [{
               claimed: true,
@@ -1234,6 +1937,12 @@ Deno.test("regression: SQLSTATE 23514 logs safe constraint metadata without PII 
               preferred_language: null,
               current_step: "choose_language",
               conversation_status: "active",
+              current_flow: null,
+              flow_data: {},
+              flow_updated_at: null,
+              state_version: 0,
+              alumni_verify_failed_count: 0,
+              alumni_verify_locked_until: null,
               inbound_message_id: "msg-1",
               claim_token: "tok-1",
               processing_attempts: 1,
@@ -1241,7 +1950,7 @@ Deno.test("regression: SQLSTATE 23514 logs safe constraint metadata without PII 
             error: null,
           });
         }
-        if (fnName === "enqueue_whatsapp_outbox_and_complete_inbound") {
+        if (fnName === "enqueue_whatsapp_outbox_and_complete_inbound_v3") {
           return Promise.resolve({
             data: null,
             error: {
@@ -1282,7 +1991,7 @@ Deno.test("regression: SQLSTATE 23514 logs safe constraint metadata without PII 
     assert(res.status === 500, `Expected 500 on 23514, got ${res.status}`);
     assert(
       markedFailedErrorCode ===
-        "enqueue_whatsapp_outbox_and_complete_inbound:23514:whatsapp_outbox_recipient_phone_e164_check",
+        "enqueue_whatsapp_outbox_and_complete_inbound_v3:23514:whatsapp_outbox_recipient_phone_e164_check",
       `Unexpected marked failure code: ${markedFailedErrorCode}`,
     );
 
@@ -1301,4 +2010,403 @@ Deno.test("regression: SQLSTATE 23514 logs safe constraint metadata without PII 
   } finally {
     console.error = origError;
   }
+});
+
+Deno.test("webhook e2e: interactive button_reply and list_reply full EN & TA journeys with duplicate button delivery", async () => {
+  const store = new InMemoryWhatsAppStore();
+  const sender = new RecordingSender();
+  const { handler } = makeHarness({ store, sender });
+
+  const sendRawMessage = async (msg: Record<string, unknown>) => {
+    const res = await handler(await signedPost(makeMessagePayload(msg)));
+    assert(res.status === 200, `Expected 200 for ${String(msg.id)}`);
+    return sender.sent[sender.sent.length - 1];
+  };
+
+  // English interactive journey
+  const en = "919876540001";
+  const enWelcome = await sendRawMessage({ id: "int.en.1", from: en, type: "text", text: { body: "Hi" } });
+  assert(enWelcome.type === "interactive" && enWelcome.interactive?.type === "button", "Expected language buttons");
+
+  const enMenu = await sendRawMessage({
+    id: "int.en.2",
+    from: en,
+    type: "interactive",
+    interactive: { type: "button_reply", button_reply: { id: INTERACTIVE_IDS.LANG_EN, title: "English" } },
+  });
+  assert(enMenu.type === "interactive" && enMenu.interactive?.type === "button", "Expected EN main menu buttons");
+
+  await sendRawMessage({
+    id: "int.en.3",
+    from: en,
+    type: "interactive",
+    interactive: { type: "button_reply", button_reply: { id: INTERACTIVE_IDS.EVENT_REGISTER, title: "Register Now" } },
+  });
+  const enYearPrompt = await sendRawMessage({ id: "int.en.4", from: en, type: "text", text: { body: "Bala Murugan" } });
+  assert(enYearPrompt.body.includes("Year of Passing"), "Expected EN passing year prompt directly after name");
+  const enAtt = await sendRawMessage({ id: "int.en.6", from: en, type: "text", text: { body: "2015" } });
+  assert(enAtt.type === "interactive" && enAtt.interactive?.type === "button", "Expected attendance buttons");
+
+  const enList = await sendRawMessage({
+    id: "int.en.7",
+    from: en,
+    type: "interactive",
+    interactive: {
+      type: "button_reply",
+      button_reply: { id: INTERACTIVE_IDS.ATTEND_INDIVIDUAL, title: "Attend Individually" },
+    },
+  });
+  assert(enList.type === "interactive" && enList.interactive?.type === "list", "Expected T-shirt list");
+
+  const enSummary = await sendRawMessage({
+    id: "int.en.8",
+    from: en,
+    type: "interactive",
+    interactive: {
+      type: "list_reply",
+      list_reply: { id: INTERACTIVE_IDS.TSHIRT_XL, title: "XL", description: "Extra Large size" },
+    },
+  });
+  assert(enSummary.body.includes("T-shirt Size: XL"), "Expected XL in summary");
+
+  const confirmMsg = {
+    id: "int.en.9",
+    from: en,
+    type: "interactive",
+    interactive: {
+      type: "button_reply",
+      button_reply: { id: INTERACTIVE_IDS.CONFIRM_REGISTRATION, title: "Confirm & Submit" },
+    },
+  };
+  const enDone = await sendRawMessage(confirmMsg);
+  assert(enDone.body.includes("AM27-WA-000001"), "Expected confirmation code");
+  assert(store.whatsappRegistrations.length === 1, "Expected 1 registration");
+  assert(store.whatsappRegistrations[0].department === "Tool and Die", "Expected EN default department saved");
+
+  // Duplicate button webhook delivery must NOT send twice or duplicate registration.
+  const sentBefore = sender.sent.length;
+  const outboxBefore = store.listOutbox().length;
+  await sendRawMessage(confirmMsg);
+  assert(sender.sent.length === sentBefore, "Duplicate button delivery must not resend");
+  assert(store.listOutbox().length === outboxBefore, "Duplicate button delivery must not enqueue twice");
+  assert(store.whatsappRegistrations.length === 1, "Duplicate button delivery must keep 1 registration");
+
+  // Inbound interactive message stores clean structured JSON without PII title.
+  const storedIn = store.getMessageByProviderId("int.en.9");
+  assert(storedIn?.messageType === "interactive", "Expected interactive inbound message type");
+  assert(
+    JSON.stringify(storedIn?.interactivePayload) ===
+      JSON.stringify({ type: "button_reply", id: INTERACTIVE_IDS.CONFIRM_REGISTRATION }),
+    "Expected structured inbound interactive payload with type and id only",
+  );
+
+  // Tamil interactive journey (with family)
+  const ta = "919876540002";
+  await sendRawMessage({ id: "int.ta.1", from: ta, type: "text", text: { body: "வணக்கம்" } });
+  await sendRawMessage({
+    id: "int.ta.2",
+    from: ta,
+    type: "interactive",
+    interactive: { type: "button_reply", button_reply: { id: INTERACTIVE_IDS.LANG_TA, title: "தமிழ்" } },
+  });
+  await sendRawMessage({
+    id: "int.ta.3",
+    from: ta,
+    type: "interactive",
+    interactive: { type: "button_reply", button_reply: { id: INTERACTIVE_IDS.EVENT_REGISTER, title: "பதிவு செய்க" } },
+  });
+  const taYearPrompt = await sendRawMessage({ id: "int.ta.4", from: ta, type: "text", text: { body: "கதிரவன்" } });
+  assert(taYearPrompt.body.includes("தேர்ச்சி ஆண்டை"), "Expected TA passing year prompt directly after name");
+  await sendRawMessage({ id: "int.ta.6", from: ta, type: "text", text: { body: "2010" } });
+  await sendRawMessage({
+    id: "int.ta.7",
+    from: ta,
+    type: "interactive",
+    interactive: {
+      type: "button_reply",
+      button_reply: { id: INTERACTIVE_IDS.ATTEND_FAMILY, title: "குடும்பத்துடன்" },
+    },
+  });
+  await sendRawMessage({ id: "int.ta.8", from: ta, type: "text", text: { body: "2" } });
+  const taSummary = await sendRawMessage({
+    id: "int.ta.9",
+    from: ta,
+    type: "interactive",
+    interactive: {
+      type: "list_reply",
+      list_reply: { id: INTERACTIVE_IDS.TSHIRT_3XL, title: "3XL", description: "அளவு 3XL" },
+    },
+  });
+  assert(taSummary.body.includes("மொத்த பங்கேற்பாளர்கள்: 3") && taSummary.body.includes("3XL"), "Expected Tamil family summary");
+  const taDone = await sendRawMessage({
+    id: "int.ta.10",
+    from: ta,
+    type: "interactive",
+    interactive: {
+      type: "button_reply",
+      button_reply: { id: INTERACTIVE_IDS.CONFIRM_REGISTRATION, title: "உறுதிசெய்து பதிவு" },
+    },
+  });
+  assert(taDone.body.includes("AM27-WA-000002"), "Expected Tamil confirmation code");
+  assert(store.whatsappRegistrations[1].department === "Tool and Die", "Expected TA default department saved");
+});
+
+Deno.test("interactive outbox retries preserve structured payload and track delivery statuses", async () => {
+  const store = new InMemoryWhatsAppStore();
+  const sender = new RecordingSender();
+  sender.responder = async (_to, _body, idx, interactive) => {
+    assert(interactive?.type === "button", "Expected interactive button payload preserved across retry");
+    if (idx === 0) return { ok: false, retryable: true, errorCode: "graph_http_503" };
+    return { ok: true, providerMessageId: "wamid.out.int.retry.1" };
+  };
+  const { handler } = makeHarness({ store, sender, config: { maxAttempts: 3, baseBackoffSeconds: 30 } });
+
+  const res = await handler(
+    await signedPost(makeMessagePayload({
+      id: "wamid.in.int.retry.1",
+      from: "919876540099",
+      type: "text",
+      text: { body: "Hi" },
+    })),
+  );
+  assert(res.status === 200, "Expected 200 on transient interactive send failure");
+  const ob1 = store.listOutbox()[0];
+  assert(ob1.messageType === "interactive" && ob1.interactivePayload !== null, "Expected interactive payload stored in outbox");
+  assert(!ob1.textBody.trim().startsWith("{"), "text_body must never contain JSON");
+
+  store.advanceSeconds(30);
+  const retry = await dispatchOutboxBatch(store, sender, { baseBackoffSeconds: 30 });
+  assert(retry.sent === 1, "Expected retry to succeed");
+  const outMsg = store.getMessageByProviderId("wamid.out.int.retry.1");
+  assert(outMsg?.messageType === "interactive", "Expected outbound messageType interactive");
+  assert(outMsg?.interactivePayload !== null, "Expected outbound interactivePayload persisted");
+  assert(outMsg?.deliveryStatus === "sent", "Expected initial sent status");
+
+  // Delivery status progression: sent -> delivered -> read
+  await handler(await signedPost(makeStatusPayload([
+    { id: "wamid.out.int.retry.1", status: "delivered", timestamp: "1798372800" },
+    { id: "wamid.out.int.retry.1", status: "read", timestamp: "1798372805" },
+  ])));
+  assert(store.getMessageByProviderId("wamid.out.int.retry.1")?.deliveryStatus === "read", "Expected read status");
+});
+
+Deno.test("plain-text outbox item continues to dispatch via sendText without regression", async () => {
+  const store = new InMemoryWhatsAppStore();
+  const sender = new RecordingSender();
+  const claim = await store.claimInboundMessage({
+    phoneE164: "+919876540088",
+    providerMessageId: "wamid.plain.1",
+    messageType: "text",
+    textBody: "Hi",
+    leaseSeconds: 60,
+    maxAttempts: 5,
+  });
+  await store.enqueueOutboxAndCompleteInbound({
+    inboundMessageId: claim.inboundMessageId!,
+    claimToken: claim.claimToken!,
+    conversationId: claim.conversationId,
+    recipientPhoneE164: "+919876540088",
+    replyBody: "Plain legacy text reply",
+    conversationChanges: { current_step: "main_menu" },
+    maxAttempts: 3,
+  });
+
+  const summary = await dispatchOutboxBatch(store, sender, { limit: 5 });
+  assert(summary.sent === 1, "Expected plain text item sent");
+  assert(sender.sent.length === 1 && sender.sent[0].type === "text", "Expected sendText used");
+  assert(sender.sent[0].body === "Plain legacy text reply", "Plain text body mismatch");
+  assert(store.listOutbox()[0].interactivePayload === null, "Plain text outbox must have null interactivePayload");
+});
+
+Deno.test("Graph API sender builds valid text, button, and list payloads and handles 131047 without PII", async () => {
+  const requests: Array<{ url: string; body: Record<string, unknown> }> = [];
+  let nextStatus = 200;
+  let nextResponse: Record<string, unknown> = { messages: [{ id: "wamid.graph.ok" }] };
+
+  const sender = createWhatsAppGraphSender({
+    graphApiVersion: "v21.0",
+    phoneNumberId: TEST_PHONE_ID,
+    accessToken: "secret-test-token",
+    fetchImpl: async (url, init) => {
+      requests.push({
+        url: String(url),
+        body: JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>,
+      });
+      return new Response(JSON.stringify(nextResponse), {
+        status: nextStatus,
+        headers: { "content-type": "application/json" },
+      });
+    },
+  });
+
+  // 1. Plain text
+  const textRes = await sender.sendText("+919876543210", "Hello world");
+  assert(textRes.ok && textRes.providerMessageId === "wamid.graph.ok", "Expected ok text send");
+  assert(
+    requests[0].body.type === "text" &&
+      requests[0].body.to === "919876543210" &&
+      requests[0].body.messaging_product === "whatsapp",
+    "Text payload mismatch",
+  );
+
+  // 2. Interactive button message
+  const menu = buildMainMenuMessage("en");
+  assert(menu.type === "interactive", "Expected interactive menu");
+  const btnRes = await sender.sendInteractive("+919876543210", menu.interactive);
+  assert(btnRes.ok, "Expected ok button send");
+  assert(requests[1].body.type === "interactive", "Expected type=interactive");
+  assert(
+    (requests[1].body.interactive as Record<string, unknown>).type === "button",
+    "Expected interactive.type=button",
+  );
+
+  // 3. Interactive list message (Tamil)
+  const listMsg = buildTshirtListMessage("ta");
+  assert(listMsg.type === "interactive", "Expected interactive list");
+  const listRes = await sender.sendInteractive("+919876543210", listMsg.interactive);
+  assert(listRes.ok, "Expected ok list send");
+  assert(
+    (requests[2].body.interactive as Record<string, unknown>).type === "list",
+    "Expected interactive.type=list",
+  );
+
+  // 4. Local validation failure sends zero HTTP requests
+  const countBeforeInvalid = requests.length;
+  const badPayload: WhatsAppInteractivePayload = {
+    type: "button",
+    body: { text: "Too many buttons" },
+    action: {
+      buttons: [1, 2, 3, 4].map((n) => ({
+        type: "reply",
+        reply: { id: `B_${n}`, title: `Btn ${n}` },
+      })),
+    },
+  };
+  const invalidRes = await sender.sendInteractive("+919876543210", badPayload);
+  assert(
+    !invalidRes.ok && !invalidRes.retryable && invalidRes.errorCode === "invalid_interactive_payload",
+    "Expected local validation rejection",
+  );
+  assert(requests.length === countBeforeInvalid, "Must not call Graph API for invalid interactive payload");
+
+  // 5. Meta 131047 (24h customer service window closed) -> non-retryable, zero PII logged
+  const capturedLogs: string[] = [];
+  const origError = console.error;
+  console.error = (...args: unknown[]) => capturedLogs.push(JSON.stringify(args));
+  try {
+    nextStatus = 400;
+    nextResponse = {
+      error: {
+        code: 131047,
+        message: "Re-engagement message for +919876543210 secret-test-token",
+      },
+    };
+    const winRes = await sender.sendInteractive("+919876543210", menu.interactive);
+    assert(
+      !winRes.ok && !winRes.retryable && winRes.errorCode === "graph_window_closed_131047",
+      `Expected graph_window_closed_131047, got ${JSON.stringify(winRes)}`,
+    );
+    const joined = capturedLogs.join(" ");
+    assert(joined.includes("131047"), "Expected numeric error code logged");
+    assert(
+      !joined.includes("919876543210") && !joined.includes("secret-test-token") && !joined.includes("Re-engagement"),
+      "Error logs must not leak PII, secrets, or provider message text",
+    );
+  } finally {
+    console.error = origError;
+  }
+});
+
+Deno.test("createSupabaseWhatsAppStore adapter maps interactive v3/v2 RPCs cleanly", async () => {
+  const rpcCalls: Array<{ fn: string; params: Record<string, unknown> }> = [];
+  const menu = buildMainMenuMessage("en");
+  assert(menu.type === "interactive", "Expected interactive");
+
+  const fakeAdmin = {
+    rpc(fnName: string, params: Record<string, unknown>) {
+      rpcCalls.push({ fn: fnName, params });
+      if (fnName === "claim_whatsapp_inbound_message_v3") {
+        return Promise.resolve({
+          data: [{
+            claimed: true,
+            claim_outcome: "claimed",
+            conversation_id: "c-1",
+            preferred_language: "en",
+            current_step: "main_menu",
+            conversation_status: "active",
+            current_flow: null,
+            flow_data: {},
+            flow_updated_at: null,
+            state_version: 2,
+            alumni_verify_failed_count: 0,
+            alumni_verify_locked_until: null,
+            inbound_message_id: "m-1",
+            claim_token: "t-1",
+            processing_attempts: 1,
+          }],
+          error: null,
+        });
+      }
+      if (fnName === "enqueue_whatsapp_outbox_and_complete_inbound_v3") {
+        return Promise.resolve({
+          data: [{
+            enqueued: true,
+            outbox_id: "ob-1",
+            already_existed: false,
+            state_conflict: false,
+          }],
+          error: null,
+        });
+      }
+      if (fnName === "claim_whatsapp_outbox_batch_v2") {
+        return Promise.resolve({
+          data: [{
+            outbox_id: "ob-1",
+            conversation_id: "c-1",
+            inbound_message_id: "m-1",
+            recipient_phone_e164: "+919876543210",
+            message_type: "interactive",
+            text_body: menu.body,
+            interactive_payload: menu.interactive,
+            claim_token: "ot-1",
+            attempt_count: 1,
+            max_attempts: 5,
+          }],
+          error: null,
+        });
+      }
+      return Promise.resolve({ data: null, error: { code: "unexpected", message: fnName } });
+    },
+  } as unknown as SupabaseClient;
+
+  const store = createSupabaseWhatsAppStore(fakeAdmin);
+  await store.claimInboundMessage({
+    phoneE164: "+919876543210",
+    providerMessageId: "wamid.1",
+    messageType: "interactive",
+    textBody: null,
+    interactivePayload: { type: "button_reply", id: "EVENT_REGISTER" },
+    leaseSeconds: 60,
+    maxAttempts: 5,
+  });
+  await store.enqueueOutboxAndCompleteInbound({
+    inboundMessageId: "m-1",
+    claimToken: "t-1",
+    conversationId: "c-1",
+    recipientPhoneE164: "+919876543210",
+    replyBody: menu.body,
+    messageType: "interactive",
+    interactivePayload: menu.interactive,
+    conversationChanges: { current_step: "main_menu" },
+    expectedStateVersion: 2,
+    maxAttempts: 5,
+  });
+  const batch = await store.claimOutboxBatch(5, 60);
+  assert(
+    rpcCalls.map((c) => c.fn).join(",") ===
+      "claim_whatsapp_inbound_message_v3,enqueue_whatsapp_outbox_and_complete_inbound_v3,claim_whatsapp_outbox_batch_v2",
+    "Expected v3/v2 RPC calls",
+  );
+  assert(rpcCalls[1].params.p_message_type === "interactive", "Expected p_message_type=interactive");
+  assert(batch.length === 1 && batch[0].messageType === "interactive" && batch[0].interactivePayload?.type === "button", "Expected mapped interactive outbox item");
 });
