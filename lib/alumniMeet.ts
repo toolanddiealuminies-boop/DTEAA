@@ -2,26 +2,51 @@
 // Single source of event data and registration rules for ALUMNI MEET 2027.
 import { useCallback, useEffect, useState } from 'react';
 import { supabase } from './supabaseClient';
+import {
+  MAX_FAMILY_MEMBERS,
+  TSHIRT_SIZES,
+  getAttendanceStats,
+  getCombinedAttendanceStats,
+  toSafeCell,
+  type AlumniEventRegistration,
+  type AttendanceStats,
+  type AttendanceStatus,
+  type CombinedAttendanceStats,
+  type TshirtSize,
+  type WhatsAppEventRegistration,
+  type WhatsAppMatchStatus,
+  type WhatsAppRegistrantType,
+  type WhatsAppRegistrationWithOverlap,
+  type WhatsAppStats,
+} from './alumniMeetStats';
+
+export {
+  MAX_FAMILY_MEMBERS,
+  TSHIRT_SIZES,
+  getAttendanceStats,
+  getCombinedAttendanceStats,
+  toSafeCell,
+  type AlumniEventRegistration,
+  type AttendanceStats,
+  type AttendanceStatus,
+  type CombinedAttendanceStats,
+  type TshirtSize,
+  type WhatsAppEventRegistration,
+  type WhatsAppMatchStatus,
+  type WhatsAppRegistrantType,
+  type WhatsAppRegistrationWithOverlap,
+  type WhatsAppStats,
+};
 
 /** Slug in public.events; also stored in event_registrations.event_id. */
 export const ALUMNI_MEET_SLUG = 'alumni-meet-2027';
 export const EVENT_REGISTRATION_PATH = '/event-registration';
-export const MAX_FAMILY_MEMBERS = 20;
-
-export type AttendanceStatus =
-  | 'attending_without_family'
-  | 'attending_with_family'
-  | 'not_attending';
 
 export const ATTENDANCE_LABELS: Record<AttendanceStatus, string> = {
   attending_without_family: 'Yes, I will attend without family.',
   attending_with_family: 'Yes, I will attend with family.',
   not_attending: 'No, I will not be attending.',
 };
-
-/** One T-shirt per attending alumnus. Must match the database check constraint. */
-export const TSHIRT_SIZES = ['S', 'M', 'L', 'XL', 'XXL', '3XL'] as const;
-export type TshirtSize = (typeof TSHIRT_SIZES)[number];
 
 export interface AlumniEvent {
   id: string;
@@ -34,22 +59,11 @@ export interface AlumniEvent {
   banner_url: string | null;
 }
 
-export interface AlumniEventRegistration {
-  id: string;
-  user_id: string;
-  alumni_id: string;
-  attendance_status: AttendanceStatus;
-  family_member_count: number;
-  total_participants: number;
-  /** Null when not attending, or for responses saved before sizes were asked. */
-  tshirt_size: TshirtSize | null;
-  created_at: string;
-  updated_at: string;
-}
-
 const EVENT_COLUMNS = 'id, slug, title, date, location, description, registration_deadline, banner_url';
 const REGISTRATION_COLUMNS =
   'id, user_id, alumni_id, attendance_status, family_member_count, total_participants, tshirt_size, created_at, updated_at';
+const WHATSAPP_REGISTRATION_COLUMNS =
+  'id, event_id, conversation_id, phone_e164, registrant_type, matched_user_id, matched_alumni_id, match_status, full_name, department, pass_out_year, attendance_status, family_member_count, total_participants, tshirt_size, registration_status, registration_code, preferred_language, created_at, updated_at';
 
 // --- Rules -----------------------------------------------------------------
 
@@ -76,32 +90,6 @@ const getClosingTime = (event: AlumniEvent): number =>
   event.registration_deadline ? new Date(event.registration_deadline).getTime() : getEventEnd(event);
 
 export const isRegistrationOpen = (event: AlumniEvent): boolean => Date.now() <= getClosingTime(event);
-
-export const getAttendanceStats = (registrations: AlumniEventRegistration[]) => {
-  const count = (status: AttendanceStatus) =>
-    registrations.filter(r => r.attendance_status === status).length;
-  const withoutFamily = count('attending_without_family');
-  const withFamily = count('attending_with_family');
-  const attending = withoutFamily + withFamily;
-  const familyMembers = registrations.reduce((sum, r) => sum + r.family_member_count, 0);
-  const tshirtSizes = Object.fromEntries(
-    TSHIRT_SIZES.map(size => [size, registrations.filter(r => r.tshirt_size === size).length]),
-  ) as Record<TshirtSize, number>;
-  const tshirtMissing = registrations.filter(
-    r => r.attendance_status !== 'not_attending' && !r.tshirt_size,
-  ).length;
-  return {
-    tshirtSizes,
-    tshirtMissing,
-    responses: registrations.length,
-    attending,
-    notAttending: count('not_attending'),
-    withoutFamily,
-    withFamily,
-    familyMembers,
-    expectedAttendees: attending + familyMembers,
-  };
-};
 
 // --- Formatting ------------------------------------------------------------
 
@@ -195,6 +183,18 @@ export const fetchAllRegistrations = async (): Promise<AlumniEventRegistration[]
     .order('updated_at', { ascending: false });
   if (error) throw toUserError(error, 'Could not load registrations. Please try again.');
   return (data || []) as AlumniEventRegistration[];
+};
+
+/** Admin only: RLS returns WhatsApp registration rows only to administrators. */
+export const fetchAllWhatsAppRegistrations = async (): Promise<WhatsAppEventRegistration[]> => {
+  const { data, error } = await supabase
+    .from('event_whatsapp_registrations')
+    .select(WHATSAPP_REGISTRATION_COLUMNS)
+    .eq('event_id', ALUMNI_MEET_SLUG)
+    .eq('registration_status', 'confirmed')
+    .order('created_at', { ascending: false });
+  if (error) throw toUserError(error, 'Could not load WhatsApp registrations. Please try again.');
+  return (data || []) as WhatsAppEventRegistration[];
 };
 
 /** Admin only: enforced by the "Admins can manage events" policy. */
