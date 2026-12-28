@@ -6,6 +6,7 @@ import {
 import {
   INTERACTIVE_IDS,
   buildMainMenuMessage,
+  extractInboundTemplateButtonReply,
   type InboundInteractiveReply,
   type OutboundReply,
 } from "./interactive.ts";
@@ -241,6 +242,22 @@ class ConversationDriver {
       messageType: "interactive",
       textBody: undefined,
       interactiveReply: null,
+      store: this.store,
+      nowMs: this.nowMs,
+    });
+    this.lastOutbound = out.outbound;
+    this.applyChanges(out.conversationChanges);
+    return out.outbound;
+  }
+
+  async sendTemplateButton(rawButton: unknown): Promise<OutboundReply> {
+    const templateButtonReply = extractInboundTemplateButtonReply(rawButton);
+    const out = await processWhatsAppMessage({
+      claim: this.claim,
+      phoneE164: this.phoneE164,
+      messageType: "button",
+      textBody: undefined,
+      templateButtonReply,
       store: this.store,
       nowMs: this.nowMs,
     });
@@ -1390,5 +1407,337 @@ Deno.test("Option A: hasActivePendingRegistration fails closed on missing/invali
     );
     assert(!("pendingAction" in d.claim.flowData), "pendingAction must be cleared when timestamp is older than 24h");
     assert(out.body === buildMainMenuMessage("en").body, "Expected normal main menu when timestamp is older than 24h");
+  }
+});
+
+Deno.test("template Quick Reply: new users get language selection and auto-start EN/TA registration", async () => {
+  const cases = [
+    {
+      label: "Register Now",
+      button: { payload: "Register Now", text: "Register Now" },
+      localeBtn: INTERACTIVE_IDS.LANG_EN,
+      expectedLang: "en" as const,
+      expectedText: "full name",
+    },
+    {
+      label: "custom REGISTER payload",
+      button: { payload: "REGISTER", text: "Join Meet" },
+      localeBtn: INTERACTIVE_IDS.LANG_EN,
+      expectedLang: "en" as const,
+      expectedText: "full name",
+    },
+    {
+      label: "EVENT_REGISTER payload",
+      button: { payload: "EVENT_REGISTER", text: "Register Now" },
+      localeBtn: INTERACTIVE_IDS.LANG_TA,
+      expectedLang: "ta" as const,
+      expectedText: "முழு பெயரை",
+    },
+    {
+      label: "Tamil பதிவு செய்க",
+      button: { payload: "பதிவு செய்க", text: "பதிவு செய்க" },
+      localeBtn: INTERACTIVE_IDS.LANG_TA,
+      expectedLang: "ta" as const,
+      expectedText: "முழு பெயரை",
+    },
+  ];
+
+  for (const [idx, c] of cases.entries()) {
+    const gw = new MockGateway();
+    const d = new ConversationDriver(null, gw, `+91987650700${idx}`);
+    const prompt = await d.sendTemplateButton(c.button);
+    assert(
+      prompt.type === "interactive" && prompt.interactive.type === "button",
+      `${c.label}: expected language buttons`,
+    );
+    assert(
+      d.claim.currentStep === "choose_language" &&
+        d.claim.currentFlow === null &&
+        d.claim.flowData.pendingAction === "start_am27_registration",
+      `${c.label}: expected pendingAction stored at choose_language`,
+    );
+
+    const started = await d.sendButton(c.localeBtn);
+    assert(
+      d.claim.preferredLanguage === c.expectedLang,
+      `${c.label}: expected saved language ${c.expectedLang}`,
+    );
+    assert(
+      d.claim.currentFlow === ALUMNI_MEET_2027_FLOW &&
+        d.claim.currentStep === "am27_collect_name",
+      `${c.label}: expected immediate registration start`,
+    );
+    assert(
+      started.body.includes(c.expectedText) &&
+        !started.body.includes("View My Registration"),
+      `${c.label}: expected registration prompt without main menu`,
+    );
+    assert(
+      !("pendingAction" in d.claim.flowData),
+      `${c.label}: pendingAction must be cleared`,
+    );
+  }
+});
+
+Deno.test("template Quick Reply: returning users, mid-flow restart, expired draft, lockout, and duplicate protection", async () => {
+  // 1. Returning users from main_menu and change_language (EN and TA)
+  const gw = new MockGateway();
+  const dEnMenu = new ConversationDriver("en", gw, "+919876507010");
+  const rEnMenu = await dEnMenu.sendTemplateButton({
+    payload: "Register Now",
+    text: "Register Now",
+  });
+  assert(
+    dEnMenu.claim.currentFlow === ALUMNI_MEET_2027_FLOW &&
+      dEnMenu.claim.currentStep === "am27_collect_name" &&
+      rEnMenu.body.includes("full name"),
+    "EN main_menu Quick Reply should start registration",
+  );
+
+  const dTaLang = new ConversationDriver("ta", gw, "+919876507011");
+  await dTaLang.sendButton(INTERACTIVE_IDS.CHANGE_LANGUAGE);
+  const rTaLang = await dTaLang.sendTemplateButton({
+    payload: "பதிவு செய்க",
+    text: "பதிவு செய்க",
+  });
+  assert(
+    dTaLang.claim.currentFlow === ALUMNI_MEET_2027_FLOW &&
+      dTaLang.claim.currentStep === "am27_collect_name" &&
+      rTaLang.body.includes("முழு பெயரை"),
+    "TA change_language Quick Reply should start registration in Tamil",
+  );
+
+  // 2. At am27_collect_name, Quick Reply restarts cleanly without saving label as fullName
+  await dEnMenu.sendTemplateButton({
+    payload: "Register Now",
+    text: "Register Now",
+  });
+  assert(
+    dEnMenu.claim.currentStep === "am27_collect_name" &&
+      dEnMenu.claim.flowData.fullName !== "Register Now",
+    "Quick Reply must not be stored as fullName",
+  );
+
+  // 3. Mid-flow restart clears prior draft fields
+  await dEnMenu.send("Anbu Selvan");
+  await dEnMenu.send("2014");
+  assert(
+    dEnMenu.claim.currentStep === "am27_attendance_type",
+    "Expected attendance step",
+  );
+  await dEnMenu.sendTemplateButton({
+    payload: "REGISTER",
+    text: "Register Now",
+  });
+  assert(
+    dEnMenu.claim.currentStep === "am27_collect_name" &&
+      !("fullName" in dEnMenu.claim.flowData) &&
+      !("passOutYear" in dEnMenu.claim.flowData),
+    "Mid-flow Quick Reply must clear old draft and restart cleanly",
+  );
+
+  // 4. Expired draft (>24h) starts fresh registration
+  const dExp = new ConversationDriver("en", gw, "+919876507012");
+  await dExp.sendTemplateButton({
+    payload: "Register Now",
+    text: "Register Now",
+  });
+  dExp.nowMs += 25 * 60 * 60 * 1000;
+  const rFresh = await dExp.sendTemplateButton({
+    payload: "Register Now",
+    text: "Register Now",
+  });
+  assert(
+    dExp.claim.currentFlow === ALUMNI_MEET_2027_FLOW &&
+      dExp.claim.currentStep === "am27_collect_name" &&
+      !rFresh.body.includes("expired"),
+    "Expired draft Quick Reply must start fresh registration",
+  );
+
+  // 5. Persistent 2-attempt / 24h alumni verification lockout survives Quick Reply
+  const gwLock = new MockGateway();
+  let lookupCalls = 0;
+  const origLookup = gwLock.lookupAlumniByPhone.bind(gwLock);
+  gwLock.lookupAlumniByPhone = async (slug, phone) => {
+    lookupCalls += 1;
+    return await origLookup(slug, phone);
+  };
+  gwLock.alumniLookup = {
+    matchCount: 1,
+    matchedUserId: "u-qr-lock",
+    matchedAlumniId: "DTEAA-2013-0088",
+    fullName: "Private Alumni",
+    departmentCandidate: "Tool and Die",
+    passOutYear: "2013",
+    hasWebRegistration: false,
+  };
+  const dLock = new ConversationDriver("en", gwLock, "+919876507013");
+  await dLock.sendTemplateButton({
+    payload: "Register Now",
+    text: "Register Now",
+  });
+  assert(lookupCalls === 1, "Expected initial alumni lookup");
+  await dLock.send("2000");
+  await dLock.sendTemplateButton({
+    payload: "Register Now",
+    text: "Register Now",
+  });
+  assert(
+    dLock.claim.alumniVerifyFailedCount === 1,
+    "Quick Reply must not reset verify failure count",
+  );
+  const rLock = await dLock.send("2001");
+  assert(
+    dLock.claim.alumniVerifyLockedUntil !== null &&
+      !rLock.includes("Private Alumni"),
+    "Expected lockout with zero PII leak",
+  );
+  const callsBeforeLocked = lookupCalls;
+  const rDuringLock = await dLock.sendTemplateButton({
+    payload: "Register Now",
+    text: "Register Now",
+  });
+  assert(
+    lookupCalls === callsBeforeLocked &&
+      dLock.claim.currentStep === "am27_collect_name" &&
+      !rDuringLock.body.includes("Private Alumni"),
+    "Quick Reply during lockout must skip lookup and leak zero PII",
+  );
+
+  // 6. Duplicate protections remain intact (WhatsApp phone, web duplicate, matched alumni)
+  const gwDup = new MockGateway();
+  gwDup.existingByPhone.set("+919876507014", {
+    id: "qr-dup-1",
+    registrationCode: "AM27-WA-QR001",
+    registrantType: "non_alumni",
+    matchedAlumniId: null,
+    fullName: "Existing QR User",
+    department: "Tool and Die",
+    passOutYear: "2015",
+    phoneE164: "+919876507014",
+    attendanceStatus: "attending_without_family",
+    familyMemberCount: 0,
+    totalParticipants: 1,
+    tshirtSize: "L",
+    createdAt: "2026-12-27T10:00:00.000Z",
+  });
+  const dPhoneDup = new ConversationDriver("en", gwDup, "+919876507014");
+  const rPhoneDup = await dPhoneDup.sendTemplateButton({
+    payload: "Register Now",
+    text: "Register Now",
+  });
+  assert(
+    rPhoneDup.body.includes("already registered") &&
+      rPhoneDup.body.includes("AM27-WA-QR001"),
+    "Phone duplicate must be blocked via Quick Reply",
+  );
+
+  const gwWeb = new MockGateway();
+  gwWeb.alumniLookup = {
+    matchCount: 1,
+    matchedUserId: "u-qr-web",
+    matchedAlumniId: "DTEAA-2016-0055",
+    fullName: "Web QR User",
+    departmentCandidate: "Tool and Die",
+    passOutYear: "2016",
+    hasWebRegistration: true,
+  };
+  const dWeb = new ConversationDriver("en", gwWeb, "+919876507015");
+  const rWebChal = await dWeb.sendTemplateButton({
+    payload: "Register Now",
+    text: "Register Now",
+  });
+  assert(
+    !rWebChal.body.includes("website") &&
+      !rWebChal.body.includes("Web QR User"),
+    "Must not reveal web registration before verify",
+  );
+  const rWebDone = await dWeb.send("2016");
+  assert(
+    rWebDone.includes("DTEAA website"),
+    "Web duplicate must be blocked after verify",
+  );
+});
+
+Deno.test("template Quick Reply: unrecognized, spoofed, numeric, and malformed buttons preserve state and interactive flows", async () => {
+  const gw = new MockGateway();
+  const d = new ConversationDriver("en", gw, "+919876507020");
+
+  // Start via existing interactive EVENT_REGISTER button from main_menu
+  await d.sendButton(INTERACTIVE_IDS.EVENT_REGISTER);
+  await d.send("Murali");
+  assert(
+    d.claim.currentStep === "am27_collect_passout_year",
+    "Expected passout year step",
+  );
+
+  const rejectedButtons = [
+    { payload: "Stop Promotions", text: "Stop Promotions" },
+    { payload: "OPT_OUT", text: "Register Now" }, // payload takes precedence
+    { payload: "", text: "Register Now" }, // blank payload must not fall back
+    { payload: "   ", text: "Register Now" },
+    { payload: 12345, text: "Register Now" }, // non-string payload
+    { payload: "x".repeat(257), text: "Register Now" }, // oversized payload
+    { payload: "REGISTER", text: "   " }, // blank text rejects whole button
+    { payload: "REGISTER", text: "y".repeat(257) }, // oversized text
+    { payload: "Learn More", text: "Learn More" },
+    { payload: "1", text: "1" },
+    {},
+    null,
+  ];
+
+  for (const raw of rejectedButtons) {
+    const out = await d.sendTemplateButton(raw);
+    assert(
+      out.body === unsupportedMessageReply("en"),
+      `Expected unsupported reply for ${JSON.stringify(raw)}`,
+    );
+    assert(
+      d.claim.currentStep === "am27_collect_passout_year" &&
+        d.claim.flowData.fullName === "Murali",
+      `Draft must be preserved for rejected button ${JSON.stringify(raw)}`,
+    );
+  }
+
+  // Existing stale interactive EVENT_REGISTER mid-flow still rejected safely
+  const staleInt = await d.sendButton(INTERACTIVE_IDS.EVENT_REGISTER);
+  assert(
+    staleInt.body.includes("invalid or no longer active") &&
+      d.claim.currentStep === "am27_collect_passout_year" &&
+      d.claim.flowData.fullName === "Murali",
+    "Stale interactive EVENT_REGISTER mid-flow must remain rejected",
+  );
+
+  // Existing CANCEL_REGISTRATION and MAIN_MENU interactive buttons remain intact
+  const cancelOut = await d.sendButton(INTERACTIVE_IDS.CANCEL_REGISTRATION);
+  assert(
+    cancelOut.body.includes("cancelled") && d.claim.currentFlow === null,
+    "Interactive CANCEL_REGISTRATION must still cancel flow",
+  );
+
+  // Valid text-only fallback still works when payload is genuinely absent or null
+  for (
+    const [idx, validTextOnly] of [
+      { text: "Register Now" },
+      { payload: null, text: "Register Now" },
+    ].entries()
+  ) {
+    const dNew = new ConversationDriver(null, gw, `+91987650703${idx}`);
+    const prompt = await dNew.sendTemplateButton(validTextOnly);
+    assert(
+      prompt.type === "interactive" &&
+        dNew.claim.currentStep === "choose_language" &&
+        dNew.claim.flowData.pendingAction === "start_am27_registration",
+      "Text-only fallback must store pendingAction when payload is absent/null",
+    );
+
+    const dRet = new ConversationDriver("en", gw, `+91987650704${idx}`);
+    const start = await dRet.sendTemplateButton(validTextOnly);
+    assert(
+      dRet.claim.currentFlow === ALUMNI_MEET_2027_FLOW &&
+        dRet.claim.currentStep === "am27_collect_name" &&
+        start.body.includes("full name"),
+      "Text-only fallback must start registration when payload is absent/null",
+    );
   }
 });

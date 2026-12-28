@@ -6,7 +6,10 @@ import {
   readRequestBodyWithLimit,
   verifyMetaSignature,
 } from "./helpers.ts";
-import { extractInboundInteractiveReply } from "./interactive.ts";
+import {
+  extractInboundInteractiveReply,
+  extractInboundTemplateButtonReply,
+} from "./interactive.ts";
 import { processWhatsAppMessage } from "./registration_flow.ts";
 import {
   WhatsAppStoreError,
@@ -28,6 +31,7 @@ export type WhatsAppInboundMessage = {
   id?: string;
   type?: string;
   text?: { body?: string };
+  button?: { payload?: string; text?: string };
   interactive?: {
     type?: string;
     button_reply?: { id?: string; title?: string };
@@ -360,8 +364,17 @@ export function createWebhookHandler(deps: WebhookDependencies) {
             const interactiveReply = messageType === "interactive"
               ? extractInboundInteractiveReply(message.interactive)
               : null;
+            const templateButtonReply = messageType === "button"
+              ? extractInboundTemplateButtonReply(message.button)
+              : null;
             const inboundInteractivePayload = interactiveReply
               ? { type: interactiveReply.type, id: interactiveReply.id }
+              : templateButtonReply
+              ? {
+                type: "template_button",
+                payload: templateButtonReply.payload ??
+                  templateButtonReply.text,
+              }
               : null;
 
             let claim = await store.claimInboundMessage({
@@ -404,14 +417,16 @@ export function createWebhookHandler(deps: WebhookDependencies) {
             }
 
             try {
-              const { outbound, conversationChanges } = await processWhatsAppMessage({
-                claim,
-                phoneE164,
-                messageType,
-                textBody: textBody ?? undefined,
-                interactiveReply,
-                store,
-              });
+              const { outbound, conversationChanges } =
+                await processWhatsAppMessage({
+                  claim,
+                  phoneE164,
+                  messageType,
+                  textBody: textBody ?? undefined,
+                  interactiveReply,
+                  templateButtonReply,
+                  store,
+                });
 
               const enqueueResult = await store.enqueueOutboxAndCompleteInbound({
                 inboundMessageId: claim.inboundMessageId,
