@@ -195,6 +195,9 @@ const GLOBAL_MENU_COMMANDS = new Set([
   "வணக்கம்",
 ]);
 
+const GLOBAL_REGISTER_COMMANDS = new Set(["register", "பதிவு"]);
+const PENDING_ACTION_START_AM27 = "start_am27_registration";
+
 const CANCEL_COMMANDS = new Set(["cancel", "ரத்து"]);
 const SKIP_COMMANDS = new Set(["skip", "தவிர்"]);
 const CONFIRM_COMMANDS = new Set(["1", "yes", "confirm", "y", "ஆம்", "உறுதி"]);
@@ -347,6 +350,63 @@ function setFlowChanges(step: string, draft: FlowDraft): ConversationChanges {
     flow_data: draft as Record<string, unknown>,
     update_flow_data: true,
   };
+}
+
+function hasActivePendingRegistration(
+  claim: FlowClaimContext,
+  nowMs: number,
+  flowTtlMs: number,
+): boolean {
+  if (claim.flowData?.pendingAction !== PENDING_ACTION_START_AM27) {
+    return false;
+  }
+  if (!claim.flowUpdatedAt) {
+    return false;
+  }
+  const updatedMs = Date.parse(claim.flowUpdatedAt);
+  if (!Number.isFinite(updatedMs)) {
+    return false;
+  }
+  return nowMs - updatedMs <= flowTtlMs;
+}
+
+function pendingRegistrationLanguageChanges(): ConversationChanges {
+  return {
+    current_step: "choose_language",
+    status: "active",
+    current_flow: null,
+    update_flow: true,
+    flow_data: { pendingAction: PENDING_ACTION_START_AM27 },
+    update_flow_data: true,
+  };
+}
+
+async function completeInitialLanguageSelection(
+  selectedLocale: Locale,
+  claim: FlowClaimContext,
+  phoneE164: string,
+  nowMs: number,
+  flowTtlMs: number,
+  store: RegistrationDataGateway,
+): Promise<ProcessMessageOutput> {
+  if (hasActivePendingRegistration(claim, nowMs, flowTtlMs)) {
+    const regOut = await startAlumniMeetRegistration(
+      selectedLocale,
+      phoneE164,
+      claim,
+      nowMs,
+      store,
+    );
+    return toOutput(regOut.outbound, {
+      ...regOut.conversationChanges,
+      preferred_language: selectedLocale,
+    });
+  }
+
+  return toOutput(buildMainMenuMessage(selectedLocale), {
+    ...clearFlowChanges("main_menu"),
+    preferred_language: selectedLocale,
+  });
 }
 
 function eventMetaFromStatus(
@@ -809,35 +869,69 @@ export async function processWhatsAppMessage(
   if (!locale) {
     if (isInteractive) {
       if (isButtonId(INTERACTIVE_IDS.LANG_EN)) {
-        return toOutput(buildMainMenuMessage("en"), {
-          ...clearFlowChanges("main_menu"),
-          preferred_language: "en",
-        });
+        return await completeInitialLanguageSelection(
+          "en",
+          claim,
+          phoneE164,
+          nowMs,
+          flowTtlMs,
+          store,
+        );
       }
       if (isButtonId(INTERACTIVE_IDS.LANG_TA)) {
-        return toOutput(buildMainMenuMessage("ta"), {
-          ...clearFlowChanges("main_menu"),
-          preferred_language: "ta",
-        });
+        return await completeInitialLanguageSelection(
+          "ta",
+          claim,
+          phoneE164,
+          nowMs,
+          flowTtlMs,
+          store,
+        );
       }
+      const isResetNav = isNavId(INTERACTIVE_IDS.MAIN_MENU) ||
+        isNavId(INTERACTIVE_IDS.CANCEL_REGISTRATION);
+      const changes = isResetNav || !hasActivePendingRegistration(claim, nowMs, flowTtlMs)
+        ? clearFlowChanges("choose_language")
+        : { current_step: "choose_language", status: "active" as const };
       return toOutput(
         buildLanguagePromptMessage({ prefix: bilingualStaleSelectionNotice() }),
-        clearFlowChanges("choose_language"),
+        changes,
       );
     }
 
-    const selectedLocale = parseLanguageChoice(incomingText);
-    if (!selectedLocale) {
+    if (GLOBAL_REGISTER_COMMANDS.has(normalized)) {
+      return toOutput(
+        buildLanguagePromptMessage(),
+        pendingRegistrationLanguageChanges(),
+      );
+    }
+
+    if (GLOBAL_MENU_COMMANDS.has(normalized) || CANCEL_COMMANDS.has(normalized)) {
       return toOutput(
         buildLanguagePromptMessage(),
         clearFlowChanges("choose_language"),
       );
     }
 
-    return toOutput(buildMainMenuMessage(selectedLocale), {
-      ...clearFlowChanges("main_menu"),
-      preferred_language: selectedLocale,
-    });
+    const selectedLocale = parseLanguageChoice(incomingText);
+    if (!selectedLocale) {
+      const changes = hasActivePendingRegistration(claim, nowMs, flowTtlMs)
+        ? { current_step: "choose_language", status: "active" as const }
+        : clearFlowChanges("choose_language");
+      return toOutput(
+        buildLanguagePromptMessage(),
+        changes,
+      );
+    }
+
+    return await completeInitialLanguageSelection(
+      selectedLocale,
+      claim,
+      phoneE164,
+      nowMs,
+      flowTtlMs,
+      store,
+    );
   }
 
   // Explicit language change step.
@@ -880,6 +974,15 @@ export async function processWhatsAppMessage(
         clearFlowChanges("main_menu"),
       );
     }
+    if (GLOBAL_REGISTER_COMMANDS.has(normalized)) {
+      return await startAlumniMeetRegistration(
+        locale,
+        phoneE164,
+        claim,
+        nowMs,
+        store,
+      );
+    }
     const selectedLocale = parseLanguageChoice(incomingText);
     if (!selectedLocale) {
       return toOutput(
@@ -905,6 +1008,19 @@ export async function processWhatsAppMessage(
     return toOutput(
       buildMainMenuMessage(locale),
       clearFlowChanges("main_menu"),
+    );
+  }
+
+  // Global exact REGISTER text command starts/restarts registration cleanly
+  // across returning-user states (main_menu, active flow, or expired draft).
+  // Numeric "1" and interactive EVENT_REGISTER remain scoped to main_menu.
+  if (isText && GLOBAL_REGISTER_COMMANDS.has(normalized)) {
+    return await startAlumniMeetRegistration(
+      locale,
+      phoneE164,
+      claim,
+      nowMs,
+      store,
     );
   }
 
