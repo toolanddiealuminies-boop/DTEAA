@@ -1,5 +1,6 @@
 import {
   ALUMNI_MEET_2027_FLOW,
+  ALUMNI_MEET_2027_MANAGE_FLOW,
   ALUMNI_MEET_2027_SLUG,
   DEFAULT_FLOW_TTL_MS,
   DEFAULT_WHATSAPP_DEPARTMENT,
@@ -19,6 +20,7 @@ import {
   type AttendanceStatus,
   type ConversationChanges,
   type Locale,
+  type RegistrationSource,
   type TshirtSize,
   type WhatsAppMatchStatus,
   type WhatsAppRegistrantType,
@@ -28,15 +30,22 @@ import {
   TSHIRT_ID_TO_SIZE,
   buildAttendanceMessage,
   buildConfirmProfileMessage,
+  buildEditConfirmMessage,
+  buildEditFieldListMessage,
+  buildExistingRegistrationNavMessage,
   buildLanguagePromptMessage,
   buildMainMenuMessage,
   buildMainMenuNavMessage,
+  buildManageRegistrationMenuMessage,
+  buildManageVerifyAlumniMessage,
   buildNotRegisteredStatusMessage,
+  buildRegistrationDetailsMessage,
   buildSummaryMessage,
   buildTextInputFlowMessage,
   buildTextReply,
   buildTshirtListMessage,
   buildVerifyAlumniMessage,
+  getCancelEditLabel,
   type InboundInteractiveReply,
   type InboundTemplateButtonReply,
   type OutboundReply,
@@ -118,6 +127,92 @@ export type CreateWhatsAppRegistrationResult = {
   createdAt: string | null;
 };
 
+export type UnifiedLookupStatus =
+  | "found_whatsapp"
+  | "web_verification_required"
+  | "ambiguous_phone_match"
+  | "cancelled_whatsapp"
+  | "not_found";
+
+export type UnifiedRegistrationRecord = {
+  source: RegistrationSource;
+  registrationId: string;
+  registrationCode: string | null;
+  userId: string | null;
+  alumniId: string | null;
+  registrantType: WhatsAppRegistrantType | null;
+  fullName: string;
+  department: string;
+  passOutYear: string;
+  phoneE164: string;
+  attendanceStatus: AttendanceStatus;
+  familyMemberCount: number;
+  totalParticipants: number;
+  tshirtSize: TshirtSize | null;
+  registrationStatus: string | null;
+  rowVersion: number;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type UnifiedRegistrationLookupResult = {
+  lookupStatus: UnifiedLookupStatus;
+  registration: UnifiedRegistrationRecord | null;
+  alumniMatchCount: number;
+  candidateUserId: string | null;
+  candidatePassOutYear: string | null;
+};
+
+export type VerifiedWebRegistrationStatus =
+  | "found_web"
+  | "web_not_attending"
+  | "not_found"
+  | "unauthorized";
+
+export type VerifiedWebRegistrationResult = {
+  foundStatus: VerifiedWebRegistrationStatus;
+  registration: UnifiedRegistrationRecord | null;
+};
+
+export type UpdateEventRegistrationInput = {
+  eventSlug: string;
+  conversationId: string;
+  phoneE164: string;
+  registrationSource: RegistrationSource;
+  registrationId: string;
+  verifiedUserId: string | null;
+  expectedRowVersion: number;
+  attendanceStatus: AttendanceStatus;
+  familyMemberCount: number;
+  tshirtSize: TshirtSize;
+};
+
+export type UpdateEventRegistrationOutcome =
+  | "updated"
+  | "concurrency_conflict"
+  | "event_closed"
+  | "registration_cancelled"
+  | "unauthorized"
+  | "not_found";
+
+export type UpdateEventRegistrationResult = {
+  outcome: UpdateEventRegistrationOutcome;
+  registrationSource: RegistrationSource;
+  registrationId: string | null;
+  registrationCode: string | null;
+  alumniId: string | null;
+  fullName: string | null;
+  department: string | null;
+  passOutYear: string | null;
+  attendanceStatus: AttendanceStatus | null;
+  familyMemberCount: number | null;
+  totalParticipants: number | null;
+  tshirtSize: TshirtSize | null;
+  rowVersion: number | null;
+  createdAt: string | null;
+  updatedAt: string | null;
+};
+
 export interface RegistrationDataGateway {
   getEventStatus(eventSlug: string): Promise<WhatsAppEventStatus>;
   getRegistrationByPhone(
@@ -131,6 +226,18 @@ export interface RegistrationDataGateway {
   createWhatsAppEventRegistration(
     input: CreateWhatsAppRegistrationInput,
   ): Promise<CreateWhatsAppRegistrationResult>;
+  lookupRegistrationStatus(
+    eventSlug: string,
+    phoneE164: string,
+  ): Promise<UnifiedRegistrationLookupResult>;
+  getVerifiedWebRegistration(
+    eventSlug: string,
+    phoneE164: string,
+    userId: string,
+  ): Promise<VerifiedWebRegistrationResult>;
+  updateEventRegistration(
+    input: UpdateEventRegistrationInput,
+  ): Promise<UpdateEventRegistrationResult>;
 }
 
 export type FlowClaimContext = {
@@ -337,6 +444,705 @@ function stripCandidateFields(draft: FlowDraft): FlowDraft {
   delete next.candidateHasWebRegistration;
   delete next.verifyAttempts;
   return next;
+}
+
+type ManageFlowDraft = {
+  eventTitle?: string;
+  eventDate?: string;
+  eventLocation?: string;
+  eventIsOpen?: boolean;
+  // Challenge-then-confirm candidate fields (wiped immediately after verification/failure).
+  candidateUserId?: string;
+  candidatePassOutYear?: string;
+  verifyAttempts?: number;
+  // Loaded registration context (never allows editing immutable identity fields).
+  registrationSource?: RegistrationSource;
+  registrationId?: string;
+  registrationCode?: string;
+  verifiedUserId?: string;
+  alumniId?: string;
+  fullName?: string;
+  department?: string;
+  passOutYear?: string;
+  currentAttendanceStatus?: AttendanceStatus;
+  currentFamilyMemberCount?: number;
+  currentTotalParticipants?: number;
+  currentTshirtSize?: TshirtSize;
+  rowVersion?: number;
+  createdAt?: string;
+  updatedAt?: string;
+  // Proposed edits (only written after explicit CONFIRM_EDIT).
+  proposedAttendanceStatus?: AttendanceStatus;
+  proposedFamilyMemberCount?: number;
+  proposedTshirtSize?: TshirtSize;
+};
+
+function readManageDraft(
+  raw: Record<string, unknown> | null | undefined,
+): ManageFlowDraft {
+  const src = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+  const draft: ManageFlowDraft = {};
+
+  const eventTitle = readString(src, "eventTitle");
+  if (eventTitle) draft.eventTitle = eventTitle;
+  const eventDate = readString(src, "eventDate");
+  if (eventDate) draft.eventDate = eventDate;
+  const eventLocation = readString(src, "eventLocation");
+  if (eventLocation) draft.eventLocation = eventLocation;
+  const eventIsOpen = readBoolean(src, "eventIsOpen");
+  if (eventIsOpen !== undefined) draft.eventIsOpen = eventIsOpen;
+
+  const candidateUserId = readString(src, "candidateUserId");
+  if (candidateUserId) draft.candidateUserId = candidateUserId;
+  const candidatePassOutYear = readString(src, "candidatePassOutYear");
+  if (candidatePassOutYear) draft.candidatePassOutYear = candidatePassOutYear;
+  const verifyAttempts = readNumber(src, "verifyAttempts");
+  if (verifyAttempts !== undefined) {
+    draft.verifyAttempts = Math.max(0, Math.floor(verifyAttempts));
+  }
+
+  const source = readString(src, "registrationSource");
+  if (source === "whatsapp" || source === "website") {
+    draft.registrationSource = source;
+  }
+  const registrationId = readString(src, "registrationId");
+  if (registrationId) draft.registrationId = registrationId;
+  const registrationCode = readString(src, "registrationCode");
+  if (registrationCode) draft.registrationCode = registrationCode;
+  const verifiedUserId = readString(src, "verifiedUserId");
+  if (verifiedUserId) draft.verifiedUserId = verifiedUserId;
+  const alumniId = readString(src, "alumniId");
+  if (alumniId) draft.alumniId = alumniId;
+  const fullName = readString(src, "fullName");
+  if (fullName) draft.fullName = fullName;
+  const department = readString(src, "department");
+  if (department) draft.department = department;
+  const passOutYear = readString(src, "passOutYear");
+  if (passOutYear) draft.passOutYear = passOutYear;
+
+  const curAtt = readString(src, "currentAttendanceStatus");
+  if (
+    curAtt === "attending_without_family" || curAtt === "attending_with_family"
+  ) {
+    draft.currentAttendanceStatus = curAtt;
+  }
+  const curFam = readNumber(src, "currentFamilyMemberCount");
+  if (curFam !== undefined) {
+    draft.currentFamilyMemberCount = Math.max(0, Math.floor(curFam));
+  }
+  const curTotal = readNumber(src, "currentTotalParticipants");
+  if (curTotal !== undefined) {
+    draft.currentTotalParticipants = Math.max(0, Math.floor(curTotal));
+  }
+  const curTshirt = readString(src, "currentTshirtSize");
+  if (curTshirt && (TSHIRT_SIZES as readonly string[]).includes(curTshirt)) {
+    draft.currentTshirtSize = curTshirt as TshirtSize;
+  }
+
+  const rowVersion = readNumber(src, "rowVersion");
+  if (rowVersion !== undefined) {
+    draft.rowVersion = Math.max(1, Math.floor(rowVersion));
+  }
+  const createdAt = readString(src, "createdAt");
+  if (createdAt) draft.createdAt = createdAt;
+  const updatedAt = readString(src, "updatedAt");
+  if (updatedAt) draft.updatedAt = updatedAt;
+
+  const propAtt = readString(src, "proposedAttendanceStatus");
+  if (
+    propAtt === "attending_without_family" ||
+    propAtt === "attending_with_family"
+  ) {
+    draft.proposedAttendanceStatus = propAtt;
+  }
+  const propFam = readNumber(src, "proposedFamilyMemberCount");
+  if (propFam !== undefined) {
+    draft.proposedFamilyMemberCount = Math.max(0, Math.floor(propFam));
+  }
+  const propTshirt = readString(src, "proposedTshirtSize");
+  if (propTshirt && (TSHIRT_SIZES as readonly string[]).includes(propTshirt)) {
+    draft.proposedTshirtSize = propTshirt as TshirtSize;
+  }
+
+  return draft;
+}
+
+function setManageFlowChanges(
+  step: string,
+  draft: ManageFlowDraft,
+): ConversationChanges {
+  return {
+    current_step: step,
+    status: "active",
+    current_flow: ALUMNI_MEET_2027_MANAGE_FLOW,
+    update_flow: true,
+    flow_data: draft as Record<string, unknown>,
+    update_flow_data: true,
+  };
+}
+
+function stripManageProposed(draft: ManageFlowDraft): ManageFlowDraft {
+  const next: ManageFlowDraft = { ...draft };
+  delete next.proposedAttendanceStatus;
+  delete next.proposedFamilyMemberCount;
+  delete next.proposedTshirtSize;
+  return next;
+}
+
+function manageDraftFromRecord(
+  record: UnifiedRegistrationRecord,
+  eventMeta: Pick<ManageFlowDraft, "eventTitle" | "eventDate" | "eventLocation" | "eventIsOpen">,
+): ManageFlowDraft {
+  return {
+    ...eventMeta,
+    registrationSource: record.source,
+    registrationId: record.registrationId,
+    ...(record.registrationCode
+      ? { registrationCode: record.registrationCode }
+      : {}),
+    ...(record.userId ? { verifiedUserId: record.userId } : {}),
+    ...(record.alumniId ? { alumniId: record.alumniId } : {}),
+    fullName: record.fullName,
+    department: record.department,
+    passOutYear: record.passOutYear,
+    currentAttendanceStatus: record.attendanceStatus,
+    currentFamilyMemberCount: record.familyMemberCount,
+    currentTotalParticipants: record.totalParticipants,
+    ...(record.tshirtSize ? { currentTshirtSize: record.tshirtSize } : {}),
+    rowVersion: record.rowVersion,
+    createdAt: record.createdAt,
+    updatedAt: record.updatedAt,
+  };
+}
+
+function sourceLabel(locale: Locale, source: RegistrationSource): string {
+  if (locale === "ta") {
+    return source === "website" ? "இணையதளம் (Website)" : "WhatsApp";
+  }
+  return source === "website" ? "Website" : "WhatsApp";
+}
+
+function attendanceLabel(locale: Locale, status: AttendanceStatus): string {
+  if (locale === "ta") {
+    return status === "attending_with_family" ? "குடும்பத்துடன்" : "தனியாக";
+  }
+  return status === "attending_with_family" ? "With family" : "Individual";
+}
+
+function tshirtLabel(locale: Locale, size: TshirtSize | null | undefined): string {
+  if (size) return size;
+  return locale === "ta" ? "தேர்ந்தெடுக்கப்படவில்லை" : "Not chosen yet";
+}
+
+function editCancelOptions(locale: Locale) {
+  return {
+    cancelId: INTERACTIVE_IDS.CANCEL_EDIT,
+    cancelLabel: getCancelEditLabel(locale),
+  };
+}
+
+function formatRegistrationDetailsBody(
+  locale: Locale,
+  draft: ManageFlowDraft,
+  phoneE164: string,
+  notice?: string,
+): string {
+  const eventTitle = draft.eventTitle || DEFAULT_EVENT_TITLE;
+  const source = draft.registrationSource || "whatsapp";
+  const isFamily = draft.currentAttendanceStatus === "attending_with_family";
+  const familyCount = isFamily ? (draft.currentFamilyMemberCount ?? 0) : 0;
+  const total = draft.currentTotalParticipants ?? (1 + familyCount);
+
+  const lines: string[] = [];
+  if (notice) {
+    lines.push(notice, "");
+  }
+
+  if (locale === "ta") {
+    lines.push(
+      `நிகழ்வு: ${eventTitle}`,
+      `பதிவு ஆதாரம்: ${sourceLabel(locale, source)}`,
+    );
+    if (draft.registrationCode) {
+      lines.push(`பதிவு எண்: ${draft.registrationCode}`);
+    }
+    if (draft.alumniId) {
+      lines.push(`முன்னாள் மாணவர் எண்: ${draft.alumniId}`);
+    }
+    lines.push(
+      `பெயர்: ${draft.fullName || "-"}`,
+      `துறை: ${draft.department || DEFAULT_WHATSAPP_DEPARTMENT}`,
+      `தேர்ச்சி ஆண்டு: ${draft.passOutYear || "-"}`,
+      `WhatsApp எண்: ${phoneE164}`,
+      `பங்கேற்பு: ${attendanceLabel(locale, draft.currentAttendanceStatus || "attending_without_family")}`,
+    );
+    if (isFamily) {
+      lines.push(`உடன் வரும் குடும்ப உறுப்பினர்கள்: ${familyCount}`);
+    }
+    lines.push(
+      `மொத்த பங்கேற்பாளர்கள்: ${total}`,
+      `டி-ஷர்ட் அளவு: ${tshirtLabel(locale, draft.currentTshirtSize)}`,
+    );
+    if (!draft.eventIsOpen) {
+      lines.push(
+        "",
+        "பதிவு முடிவடைந்துவிட்டதால் மாற்றங்கள் செய்ய முடியாது.",
+      );
+    }
+    return lines.join("\n");
+  }
+
+  lines.push(
+    `Event: ${eventTitle}`,
+    `Registration Source: ${sourceLabel(locale, source)}`,
+  );
+  if (draft.registrationCode) {
+    lines.push(`Registration Code: ${draft.registrationCode}`);
+  }
+  if (draft.alumniId) {
+    lines.push(`Alumni ID: ${draft.alumniId}`);
+  }
+  lines.push(
+    `Name: ${draft.fullName || "-"}`,
+    `Department: ${draft.department || DEFAULT_WHATSAPP_DEPARTMENT}`,
+    `Year of Passing: ${draft.passOutYear || "-"}`,
+    `WhatsApp Number: ${phoneE164}`,
+    `Attendance: ${attendanceLabel(locale, draft.currentAttendanceStatus || "attending_without_family")}`,
+  );
+  if (isFamily) {
+    lines.push(`Accompanying Family Members: ${familyCount}`);
+  }
+  lines.push(
+    `Total Attendees: ${total}`,
+    `T-shirt Size: ${tshirtLabel(locale, draft.currentTshirtSize)}`,
+  );
+  if (!draft.eventIsOpen) {
+    lines.push(
+      "",
+      "Registration is closed, so this registration can no longer be edited.",
+    );
+  }
+  return lines.join("\n");
+}
+
+function formatManageMenuBody(
+  locale: Locale,
+  draft: ManageFlowDraft,
+  prefix?: string,
+): string {
+  const source = draft.registrationSource || "whatsapp";
+  const eventTitle = draft.eventTitle || DEFAULT_EVENT_TITLE;
+  const refLine = draft.registrationCode
+    ? (locale === "ta"
+      ? `பதிவு எண்: ${draft.registrationCode}`
+      : `Registration Code: ${draft.registrationCode}`)
+    : draft.alumniId
+    ? (locale === "ta"
+      ? `முன்னாள் மாணவர் எண்: ${draft.alumniId}`
+      : `Alumni ID: ${draft.alumniId}`)
+    : null;
+
+  const lines: string[] = [];
+  if (prefix) lines.push(prefix, "");
+
+  if (locale === "ta") {
+    lines.push(
+      `${eventTitle} — உங்கள் பதிவு கிடைத்தது.`,
+      `பதிவு ஆதாரம்: ${sourceLabel(locale, source)}`,
+    );
+    if (refLine) lines.push(refLine);
+    if (draft.fullName) lines.push(`பெயர்: ${draft.fullName}`);
+    lines.push(
+      "",
+      draft.eventIsOpen !== false
+        ? "கீழே உள்ள விருப்பங்களில் ஒன்றைத் தேர்ந்தெடுக்கவும்:\n• விவரங்கள் — முழு பதிவு விவரங்களைக் காண\n• பதிவை மாற்று — பங்கேற்பு / குடும்பம் / டி-ஷர்ட் மாற்ற"
+        : "பதிவு முடிவடைந்துவிட்டதால் மாற்றங்கள் செய்ய முடியாது. முழு விவரங்களைப் பார்க்க விவரங்கள் என்பதைத் தட்டவும்.",
+    );
+    return lines.join("\n");
+  }
+
+  lines.push(
+    `Your ${eventTitle} registration was found.`,
+    `Registration Source: ${sourceLabel(locale, source)}`,
+  );
+  if (refLine) lines.push(refLine);
+  if (draft.fullName) lines.push(`Name: ${draft.fullName}`);
+  lines.push(
+    "",
+    draft.eventIsOpen !== false
+      ? "Please choose an option below:\n• View Details — See your full registration\n• Edit Registration — Update attendance, family count, or T-shirt size"
+      : "Registration is closed, so edits are no longer allowed. Tap View Details to review your registration.",
+  );
+  return lines.join("\n");
+}
+
+function formatEditFieldPrompt(locale: Locale, draft: ManageFlowDraft): string {
+  const curAtt = draft.currentAttendanceStatus || "attending_without_family";
+  const curFam = curAtt === "attending_with_family"
+    ? (draft.currentFamilyMemberCount ?? 0)
+    : 0;
+  const curTshirt = tshirtLabel(locale, draft.currentTshirtSize);
+
+  if (locale === "ta") {
+    return [
+      "எந்த விவரத்தை மாற்ற விரும்புகிறீர்கள்?",
+      "",
+      `தற்போதைய பங்கேற்பு: ${attendanceLabel(locale, curAtt)}`,
+      `உடன் வரும் குடும்ப உறுப்பினர்கள்: ${curFam}`,
+      `டி-ஷர்ட் அளவு: ${curTshirt}`,
+    ].join("\n");
+  }
+
+  return [
+    "Which detail would you like to update?",
+    "",
+    `Current Attendance: ${attendanceLabel(locale, curAtt)}`,
+    `Accompanying Family Members: ${curFam}`,
+    `T-shirt Size: ${curTshirt}`,
+  ].join("\n");
+}
+
+function formatEditConfirmBody(
+  locale: Locale,
+  draft: ManageFlowDraft,
+  proposedAtt: AttendanceStatus,
+  proposedFam: number,
+  proposedTshirt: TshirtSize,
+): string {
+  const curAtt = draft.currentAttendanceStatus || "attending_without_family";
+  const curFam = curAtt === "attending_with_family"
+    ? (draft.currentFamilyMemberCount ?? 0)
+    : 0;
+  const curTotal = draft.currentTotalParticipants ?? (1 + curFam);
+  const newTotal = 1 + proposedFam;
+  const source = draft.registrationSource || "whatsapp";
+  const refLine = draft.registrationCode
+    ? (locale === "ta"
+      ? `பதிவு எண்: ${draft.registrationCode}`
+      : `Registration Code: ${draft.registrationCode}`)
+    : draft.alumniId
+    ? (locale === "ta"
+      ? `முன்னாள் மாணவர் எண்: ${draft.alumniId}`
+      : `Alumni ID: ${draft.alumniId}`)
+    : null;
+
+  const lines: string[] = [];
+  if (locale === "ta") {
+    lines.push(
+      "சேமிப்பதற்கு முன் மாற்றங்களைச் சரிபார்க்கவும்:",
+      `பதிவு ஆதாரம்: ${sourceLabel(locale, source)}`,
+    );
+    if (refLine) lines.push(refLine);
+    lines.push(
+      "",
+      "தற்போதைய விவரங்கள்:",
+      `• பங்கேற்பு: ${attendanceLabel(locale, curAtt)}`,
+      `• குடும்ப உறுப்பினர்கள்: ${curFam}`,
+      `• மொத்த பங்கேற்பாளர்கள்: ${curTotal}`,
+      `• டி-ஷர்ட் அளவு: ${tshirtLabel(locale, draft.currentTshirtSize)}`,
+      "",
+      "புதிய விவரங்கள்:",
+      `• பங்கேற்பு: ${attendanceLabel(locale, proposedAtt)}`,
+      `• குடும்ப உறுப்பினர்கள்: ${proposedFam}`,
+      `• மொத்த பங்கேற்பாளர்கள்: ${newTotal}`,
+      `• டி-ஷர்ட் அளவு: ${proposedTshirt}`,
+    );
+    return lines.join("\n");
+  }
+
+  lines.push(
+    "Please review your changes before saving:",
+    `Registration Source: ${sourceLabel(locale, source)}`,
+  );
+  if (refLine) lines.push(refLine);
+  lines.push(
+    "",
+    "Current Values:",
+    `• Attendance: ${attendanceLabel(locale, curAtt)}`,
+    `• Family Members: ${curFam}`,
+    `• Total Attendees: ${curTotal}`,
+    `• T-shirt Size: ${tshirtLabel(locale, draft.currentTshirtSize)}`,
+    "",
+    "Proposed New Values:",
+    `• Attendance: ${attendanceLabel(locale, proposedAtt)}`,
+    `• Family Members: ${proposedFam}`,
+    `• Total Attendees: ${newTotal}`,
+    `• T-shirt Size: ${proposedTshirt}`,
+  );
+  return lines.join("\n");
+}
+
+function manageVerifyAlumniPrompt(locale: Locale): string {
+  if (locale === "ta") {
+    return [
+      "உங்கள் ALUMNI MEET 2027 பதிவைப் பார்க்க, முன்னாள் மாணவர் சுயவிவரத்தைச் சரிபார்க்கவும்.",
+      "",
+      "தயவுசெய்து உங்கள் தேர்ச்சி ஆண்டை (YYYY) உள்ளிடவும் (உதா: 2012).",
+    ].join("\n");
+  }
+  return [
+    "To protect privacy, please verify your alumni profile before viewing or editing your ALUMNI MEET 2027 registration.",
+    "",
+    "Please enter your Year of Passing (YYYY) (e.g., 2012).",
+  ].join("\n");
+}
+
+function cancelledWhatsappMessage(locale: Locale): string {
+  if (locale === "ta") {
+    return [
+      "இந்த WhatsApp எண்ணுக்கான முந்தைய ALUMNI MEET 2027 பதிவு ரத்து செய்யப்பட்டுள்ளது.",
+      "நீங்கள் மீண்டும் பதிவு செய்ய விரும்பினால் கீழே உள்ள பதிவு செய்க பொத்தானைத் தட்டவும்.",
+    ].join("\n");
+  }
+  return [
+    "Your previous ALUMNI MEET 2027 WhatsApp registration was cancelled.",
+    "No active registration is currently found for this number. Tap Register Now below if you would like to register again.",
+  ].join("\n");
+}
+
+function ambiguousPhoneStatusMessage(locale: Locale): string {
+  if (locale === "ta") {
+    return [
+      "தனியுரிமை பாதுகாப்பிற்காக, இந்த எண்ணுடன் ஒன்றுக்கும் மேற்பட்ட முன்னாள் மாணவர் சுயவிவரங்கள் இணைக்கப்பட்டுள்ளதால் பதிவைக் காட்ட இயலவில்லை.",
+      "தயவுசெய்து DTEAA இணையதளத்தில் உள்நுழையவும் அல்லது சங்க நிர்வாகியைத் தொடர்புகொள்ளவும்.",
+    ].join("\n");
+  }
+  return [
+    "For privacy, we cannot display registration details automatically because multiple alumni profiles share this phone number.",
+    "Please sign in to the DTEAA website to view or update your registration, or contact DTEAA organizers for assistance.",
+  ].join("\n");
+}
+
+function webNotAttendingMessage(locale: Locale): string {
+  if (locale === "ta") {
+    return [
+      "DTEAA இணையதளத்தில் நீங்கள் தற்போது 'கலந்துகொள்ளவில்லை' என்று பதிலளித்துள்ளீர்கள்.",
+      "உங்கள் பதிலை மாற்ற விரும்பினால் DTEAA இணையதளத்தில் உள்நுழையவும்.",
+    ].join("\n");
+  }
+  return [
+    "Your current response on the DTEAA website is 'Not attending'.",
+    "Please sign in to the DTEAA website if you would like to change your response to attending.",
+  ].join("\n");
+}
+
+function verifyFailedStatusMessage(locale: Locale): string {
+  if (locale === "ta") {
+    return [
+      "சுயவிவர சரிபார்ப்பு பொருந்தவில்லை. தனியுரிமைக்காக பதிவு விவரங்கள் காட்டப்படவில்லை.",
+      "உங்கள் இணையதளப் பதிவைப் பார்க்க DTEAA இணையதளத்தில் உள்நுழையவும்.",
+    ].join("\n");
+  }
+  return [
+    "Verification did not match our record. For privacy, no registration details were displayed.",
+    "Please sign in to the DTEAA website to view or update your registration.",
+  ].join("\n");
+}
+
+function askEditFamilyCountPrompt(
+  locale: Locale,
+  switchingFromIndividual: boolean,
+): string {
+  if (locale === "ta") {
+    return [
+      switchingFromIndividual
+        ? "குடும்பத்துடன் கலந்துகொள்ள உங்கள் பதிவை மாற்ற, உங்களுடன் வரும் குடும்ப உறுப்பினர்களின் எண்ணிக்கையை (1–20) உள்ளிடவும் (உங்களைச் சேர்க்காமல்):"
+        : `உங்களுடன் வரும் குடும்ப உறுப்பினர்களின் புதிய எண்ணிக்கையை உள்ளிடவும் (1–${MAX_FAMILY_MEMBERS}, உங்களைச் சேர்க்காமல்):`,
+      "(தனியாகக் கலந்துகொள்ள மாற்ற, பங்கேற்பு நிலை → தனியாக என்பதைத் தேர்ந்தெடுக்கவும்.)",
+    ].join("\n");
+  }
+  return [
+    switchingFromIndividual
+      ? `Enter the number of accompanying family members (1–${MAX_FAMILY_MEMBERS}, excluding yourself). Saving this will update your attendance to With family.`
+      : `Enter the updated number of accompanying family members (1–${MAX_FAMILY_MEMBERS}, excluding yourself):`,
+    "(To switch to attending individually with 0 family members, choose Attendance Status → Attend Individually.)",
+  ].join("\n");
+}
+
+function concurrencyConflictNotice(locale: Locale): string {
+  return locale === "ta"
+    ? "உங்கள் பதிவு வேறொரு இடத்தில் (உதா: இணையதளம்) சமீபத்தில் புதுப்பிக்கப்பட்டுள்ளது. உங்கள் மாற்றம் சேமிக்கப்படவில்லை. கீழே உள்ள சமீபத்திய விவரங்களைச் சரிபார்த்து மீண்டும் முயற்சிக்கவும்."
+    : "Your registration was updated elsewhere (for example, on the website) while you were editing. Your changes were not saved to avoid overwriting newer data. Please review the latest details below and try again.";
+}
+
+function editCancelledNotice(locale: Locale): string {
+  return locale === "ta"
+    ? "திருத்தம் ரத்து செய்யப்பட்டது. உங்கள் பதிவில் எந்த மாற்றமும் செய்யப்படவில்லை."
+    : "Editing cancelled. Your registration was not changed.";
+}
+
+function noLongerEditableNotice(locale: Locale): string {
+  return locale === "ta"
+    ? "இந்தப் பதிவை தற்போது மாற்ற இயலாது (பதிவு ரத்து செய்யப்பட்டது அல்லது காணப்படவில்லை)."
+    : "This registration can no longer be edited because it was cancelled or not found.";
+}
+
+function unauthorizedEditNotice(locale: Locale): string {
+  return locale === "ta"
+    ? "இந்தப் பதிவை அணுக அல்லது மாற்ற இந்த WhatsApp எண்ணுக்கு அனுமதி இல்லை."
+    : "This WhatsApp number is not authorized to access or edit that registration.";
+}
+
+async function refreshManagedRegistration(
+  draft: ManageFlowDraft,
+  phoneE164: string,
+  eventMeta: Pick<ManageFlowDraft, "eventTitle" | "eventDate" | "eventLocation" | "eventIsOpen">,
+  store: RegistrationDataGateway,
+): Promise<
+  | { ok: true; draft: ManageFlowDraft }
+  | { ok: false; reason: "cancelled" | "not_found" | "unauthorized" }
+> {
+  if (draft.registrationSource === "website") {
+    if (!draft.verifiedUserId) {
+      return { ok: false, reason: "unauthorized" };
+    }
+    const webRes = await store.getVerifiedWebRegistration(
+      ALUMNI_MEET_2027_SLUG,
+      phoneE164,
+      draft.verifiedUserId,
+    );
+    if (webRes.foundStatus === "found_web" && webRes.registration) {
+      return {
+        ok: true,
+        draft: manageDraftFromRecord(webRes.registration, eventMeta),
+      };
+    }
+    if (webRes.foundStatus === "web_not_attending") {
+      return { ok: false, reason: "cancelled" };
+    }
+    if (webRes.foundStatus === "unauthorized") {
+      return { ok: false, reason: "unauthorized" };
+    }
+    return { ok: false, reason: "not_found" };
+  }
+
+  const lookup = await store.lookupRegistrationStatus(
+    ALUMNI_MEET_2027_SLUG,
+    phoneE164,
+  );
+  if (lookup.lookupStatus === "found_whatsapp" && lookup.registration) {
+    return {
+      ok: true,
+      draft: manageDraftFromRecord(lookup.registration, eventMeta),
+    };
+  }
+  if (lookup.lookupStatus === "cancelled_whatsapp") {
+    return { ok: false, reason: "cancelled" };
+  }
+  return { ok: false, reason: "not_found" };
+}
+
+function proceedToTshirtOrConfirm(
+  locale: Locale,
+  draft: ManageFlowDraft,
+  proposedAtt: AttendanceStatus,
+  proposedFam: number,
+  notice?: string,
+): ProcessMessageOutput {
+  const effectiveTshirt = draft.proposedTshirtSize ?? draft.currentTshirtSize;
+  if (!effectiveTshirt) {
+    const promptPrefix = notice
+      ? `${notice}\n\n${
+        locale === "ta"
+          ? "தொடர, உங்கள் டி-ஷர்ட் அளவைத் தேர்ந்தெடுக்கவும் (கட்டாயம்)."
+          : "Please select your T-shirt size to continue (required)."
+      }`
+      : (locale === "ta"
+        ? "தொடர, உங்கள் டி-ஷர்ட் அளவைத் தேர்ந்தெடுக்கவும் (கட்டாயம்)."
+        : "Please select your T-shirt size to continue (required).");
+    return toOutput(
+      buildTshirtListMessage(locale, promptPrefix, editCancelOptions(locale)),
+      setManageFlowChanges("am27_edit_tshirt", draft),
+    );
+  }
+
+  return toOutput(
+    buildEditConfirmMessage(
+      locale,
+      formatEditConfirmBody(locale, draft, proposedAtt, proposedFam, effectiveTshirt),
+    ),
+    setManageFlowChanges("am27_edit_confirm", draft),
+  );
+}
+
+async function startRegistrationManagement(
+  locale: Locale,
+  phoneE164: string,
+  claim: FlowClaimContext,
+  nowMs: number,
+  store: RegistrationDataGateway,
+): Promise<ProcessMessageOutput> {
+  const eventStatus = await store.getEventStatus(ALUMNI_MEET_2027_SLUG);
+  const eventMeta = {
+    ...eventMetaFromStatus(eventStatus),
+    eventIsOpen: eventStatus.eventFound && eventStatus.isOpen,
+  };
+
+  const lookup = await store.lookupRegistrationStatus(
+    ALUMNI_MEET_2027_SLUG,
+    phoneE164,
+  );
+
+  if (lookup.lookupStatus === "found_whatsapp" && lookup.registration) {
+    const draft = manageDraftFromRecord(lookup.registration, eventMeta);
+    return toOutput(
+      buildManageRegistrationMenuMessage(
+        locale,
+        formatManageMenuBody(locale, draft),
+        { allowEdit: eventMeta.eventIsOpen },
+      ),
+      setManageFlowChanges("am27_manage_menu", draft),
+    );
+  }
+
+  if (lookup.lookupStatus === "ambiguous_phone_match") {
+    return toOutput(
+      buildMainMenuNavMessage(locale, ambiguousPhoneStatusMessage(locale)),
+      clearFlowChanges("main_menu"),
+    );
+  }
+
+  if (
+    lookup.lookupStatus === "web_verification_required" &&
+    lookup.candidateUserId &&
+    lookup.candidatePassOutYear
+  ) {
+    const lockedUntilMs = claim.alumniVerifyLockedUntil
+      ? Date.parse(claim.alumniVerifyLockedUntil)
+      : Number.NaN;
+    if (Number.isFinite(lockedUntilMs) && lockedUntilMs > nowMs) {
+      return toOutput(
+        buildMainMenuNavMessage(locale, verifyFailedStatusMessage(locale)),
+        clearFlowChanges("main_menu"),
+      );
+    }
+
+    const draft: ManageFlowDraft = {
+      ...eventMeta,
+      candidateUserId: lookup.candidateUserId,
+      candidatePassOutYear: lookup.candidatePassOutYear,
+      verifyAttempts: 0,
+    };
+    return toOutput(
+      buildManageVerifyAlumniMessage(locale, manageVerifyAlumniPrompt(locale)),
+      setManageFlowChanges("am27_manage_verify_alumni", draft),
+    );
+  }
+
+  if (lookup.lookupStatus === "cancelled_whatsapp") {
+    return toOutput(
+      buildNotRegisteredStatusMessage(locale, cancelledWhatsappMessage(locale)),
+      clearFlowChanges("main_menu"),
+    );
+  }
+
+  const msg = locale === "ta"
+    ? "இந்த WhatsApp எண்ணில் ALUMNI MEET 2027 பதிவு எதுவும் இல்லை."
+    : "No ALUMNI MEET 2027 registration was found for this number.";
+  return toOutput(
+    buildNotRegisteredStatusMessage(locale, msg),
+    clearFlowChanges("main_menu"),
+  );
 }
 
 function clearFlowChanges(step = "main_menu"): ConversationChanges {
@@ -574,8 +1380,8 @@ function existingRegistrationMessage(
       }),
       "",
       locale === "ta"
-        ? "மாற்றங்கள் தேவைப்பட்டால் DTEAA நிர்வாகியைத் தொடர்புகொள்ளவும்."
-        : "Please contact DTEAA organizers if you need changes.",
+        ? "உங்கள் பதிவைப் பார்க்க அல்லது மாற்ற முதன்மை மெனுவில் 'எனது பதிவு' என்பதைத் தேர்ந்தெடுக்கவும்."
+        : "Tap View My Registration below to view or update your registration.",
     ].join("\n");
   }
 
@@ -606,12 +1412,12 @@ function webAlreadyRegisteredMessage(locale: Locale): string {
   if (locale === "ta") {
     return [
       "நீங்கள் ஏற்கனவே DTEAA இணையதளம் மூலம் ALUMNI MEET 2027-க்கு பதிவு செய்துள்ளீர்கள்.",
-      "உங்கள் பதிவைப் பார்க்க அல்லது மாற்ற DTEAA இணையதளத்தில் உள்நுழையவும்.",
+      "உங்கள் பதிவைப் பார்க்க அல்லது மாற்ற கீழே உள்ள 'எனது பதிவு' பொத்தானைத் தட்டவும் அல்லது DTEAA இணையதளத்தில் உள்நுழையவும்.",
     ].join("\n");
   }
   return [
     "You are already registered for ALUMNI MEET 2027 through the DTEAA website.",
-    "Please sign in to the DTEAA website to view or update your registration.",
+    "Tap View My Registration below to view or update your registration, or sign in to the DTEAA website.",
   ].join("\n");
 }
 
@@ -754,7 +1560,7 @@ async function startAlumniMeetRegistration(
   );
   if (existing) {
     return toOutput(
-      buildMainMenuNavMessage(
+      buildExistingRegistrationNavMessage(
         locale,
         existingRegistrationMessage(
           locale,
@@ -1018,7 +1824,8 @@ export async function processWhatsAppMessage(
   // Keep "0" as a menu shortcut only outside an active flow so numeric prompts
   // (e.g., family count "0") return a helpful validation message instead.
   const isTextMenuReset = isText && (
-    claim.currentFlow === ALUMNI_MEET_2027_FLOW
+    (claim.currentFlow === ALUMNI_MEET_2027_FLOW ||
+      claim.currentFlow === ALUMNI_MEET_2027_MANAGE_FLOW)
       ? (normalized !== "0" && GLOBAL_MENU_COMMANDS.has(normalized))
       : GLOBAL_MENU_COMMANDS.has(normalized)
   );
@@ -1132,7 +1939,10 @@ export async function processWhatsAppMessage(
           };
           if (draft.candidateHasWebRegistration) {
             return toOutput(
-              buildMainMenuNavMessage(locale, webAlreadyRegisteredMessage(locale)),
+              buildExistingRegistrationNavMessage(
+                locale,
+                webAlreadyRegisteredMessage(locale),
+              ),
               {
                 ...clearFlowChanges("main_menu"),
                 ...resetVerify,
@@ -1530,7 +2340,10 @@ export async function processWhatsAppMessage(
 
           if (result.outcome === "already_registered_web") {
             return toOutput(
-              buildMainMenuNavMessage(locale, webAlreadyRegisteredMessage(locale)),
+              buildExistingRegistrationNavMessage(
+                locale,
+                webAlreadyRegisteredMessage(locale),
+              ),
               clearFlowChanges("main_menu"),
             );
           }
@@ -1590,6 +2403,726 @@ export async function processWhatsAppMessage(
     }
   }
 
+  // Check active ALUMNI MEET 2027 management / edit flow.
+  if (claim.currentFlow === ALUMNI_MEET_2027_MANAGE_FLOW) {
+    if (claim.flowUpdatedAt) {
+      const updatedMs = Date.parse(claim.flowUpdatedAt);
+      if (Number.isFinite(updatedMs) && nowMs - updatedMs > flowTtlMs) {
+        const msg = locale === "ta"
+          ? "உங்கள் முந்தைய அமர்வு காலாவதியானது. தயவுசெய்து மீண்டும் தொடங்கவும்."
+          : "Your previous session expired. Please start again.";
+        return toOutput(
+          buildMainMenuMessage(locale, msg),
+          clearFlowChanges("main_menu"),
+        );
+      }
+    }
+
+    const isCancelAction =
+      isNavId(INTERACTIVE_IDS.CANCEL_EDIT) ||
+      isNavId(INTERACTIVE_IDS.CANCEL_REGISTRATION) ||
+      (isText && CANCEL_COMMANDS.has(normalized));
+
+    if (isCancelAction) {
+      const isEditingStep = claim.currentStep.startsWith("am27_edit_");
+      const msg = isEditingStep
+        ? editCancelledNotice(locale)
+        : (locale === "ta"
+          ? "முதன்மை மெனுவுக்குத் திரும்பியுள்ளீர்கள்."
+          : "Returned to the main menu.");
+      return toOutput(
+        buildMainMenuMessage(locale, msg),
+        clearFlowChanges("main_menu"),
+      );
+    }
+
+    const draft = readManageDraft(claim.flowData);
+
+    switch (claim.currentStep) {
+      case "am27_manage_verify_alumni": {
+        if (isInteractive) {
+          return toOutput(
+            buildManageVerifyAlumniMessage(
+              locale,
+              `${staleSelectionNotice(locale)}\n\n${manageVerifyAlumniPrompt(locale)}`,
+            ),
+            {},
+          );
+        }
+
+        const enteredYear = parsePassOutYear(incomingText);
+        if (!enteredYear) {
+          const msg = locale === "ta"
+            ? `தயவுசெய்து சரியான 4 இலக்க தேர்ச்சி ஆண்டை (${MIN_PASS_OUT_YEAR}–${MAX_PASS_OUT_YEAR}) உள்ளிடவும்.`
+            : `Please enter a valid 4-digit Year of Passing (${MIN_PASS_OUT_YEAR}–${MAX_PASS_OUT_YEAR}).`;
+          return toOutput(buildManageVerifyAlumniMessage(locale, msg), {});
+        }
+
+        if (!draft.candidateUserId || !draft.candidatePassOutYear) {
+          return toOutput(
+            buildMainMenuNavMessage(locale, verifyFailedStatusMessage(locale)),
+            clearFlowChanges("main_menu"),
+          );
+        }
+
+        if (enteredYear === draft.candidatePassOutYear) {
+          const resetVerify: Partial<ConversationChanges> = {
+            update_alumni_verify: true,
+            alumni_verify_failed_count: 0,
+            alumni_verify_locked_until: null,
+          };
+          const eventStatus = await store.getEventStatus(ALUMNI_MEET_2027_SLUG);
+          const eventMeta = {
+            ...eventMetaFromStatus(eventStatus),
+            eventIsOpen: eventStatus.eventFound && eventStatus.isOpen,
+          };
+          const webRes = await store.getVerifiedWebRegistration(
+            ALUMNI_MEET_2027_SLUG,
+            phoneE164,
+            draft.candidateUserId,
+          );
+
+          if (webRes.foundStatus === "found_web" && webRes.registration) {
+            const loadedDraft = manageDraftFromRecord(
+              webRes.registration,
+              eventMeta,
+            );
+            return toOutput(
+              buildManageRegistrationMenuMessage(
+                locale,
+                formatManageMenuBody(locale, loadedDraft),
+                { allowEdit: eventMeta.eventIsOpen },
+              ),
+              {
+                ...setManageFlowChanges("am27_manage_menu", loadedDraft),
+                ...resetVerify,
+              },
+            );
+          }
+
+          if (webRes.foundStatus === "web_not_attending") {
+            return toOutput(
+              buildMainMenuNavMessage(locale, webNotAttendingMessage(locale)),
+              {
+                ...clearFlowChanges("main_menu"),
+                ...resetVerify,
+              },
+            );
+          }
+
+          if (webRes.foundStatus === "unauthorized") {
+            return toOutput(
+              buildMainMenuNavMessage(locale, unauthorizedEditNotice(locale)),
+              {
+                ...clearFlowChanges("main_menu"),
+                ...resetVerify,
+              },
+            );
+          }
+
+          const notFoundMsg = locale === "ta"
+            ? "இந்த WhatsApp எண்ணில் ALUMNI MEET 2027 பதிவு எதுவும் இல்லை."
+            : "No ALUMNI MEET 2027 registration was found for this number.";
+          return toOutput(
+            buildNotRegisteredStatusMessage(locale, notFoundMsg),
+            {
+              ...clearFlowChanges("main_menu"),
+              ...resetVerify,
+            },
+          );
+        }
+
+        const lockedUntilMs = claim.alumniVerifyLockedUntil
+          ? Date.parse(claim.alumniVerifyLockedUntil)
+          : Number.NaN;
+        const lockoutExpired = Number.isFinite(lockedUntilMs) && lockedUntilMs <= nowMs;
+        const baseFailures = lockoutExpired
+          ? 0
+          : Math.max(draft.verifyAttempts ?? 0, claim.alumniVerifyFailedCount ?? 0);
+        const attempts = baseFailures + 1;
+
+        if (attempts >= MAX_VERIFY_ATTEMPTS) {
+          const lockUntilIso = new Date(nowMs + VERIFY_LOCKOUT_MS).toISOString();
+          return toOutput(
+            buildMainMenuNavMessage(locale, verifyFailedStatusMessage(locale)),
+            {
+              ...clearFlowChanges("main_menu"),
+              update_alumni_verify: true,
+              alumni_verify_failed_count: attempts,
+              alumni_verify_locked_until: lockUntilIso,
+            },
+          );
+        }
+
+        const next: ManageFlowDraft = { ...draft, verifyAttempts: attempts };
+        const retryMsg = locale === "ta"
+          ? "அந்த தேர்ச்சி ஆண்டு பொருந்தவில்லை. தயவுசெய்து மீண்டும் முயற்சிக்கவும் (YYYY)."
+          : "That year did not match our record. Please try again (YYYY).";
+        return toOutput(
+          buildManageVerifyAlumniMessage(locale, retryMsg),
+          {
+            ...setManageFlowChanges("am27_manage_verify_alumni", next),
+            update_alumni_verify: true,
+            alumni_verify_failed_count: attempts,
+            alumni_verify_locked_until: null,
+          },
+        );
+      }
+
+      case "am27_manage_menu": {
+        const wantsDetails =
+          isButtonId(INTERACTIVE_IDS.VIEW_REG_DETAILS) ||
+          (isText && ["1", "view", "details", "view details", "விவரங்கள்"].includes(normalized));
+        const wantsEdit =
+          isButtonId(INTERACTIVE_IDS.EDIT_REGISTRATION) ||
+          (isText && ["2", "edit", "update", "edit registration", "மாற்று", "திருத்து"].includes(normalized));
+        const wantsMenu = isText && (normalized === "3" || normalized === "4");
+
+        if (wantsMenu) {
+          return toOutput(
+            buildMainMenuMessage(locale),
+            clearFlowChanges("main_menu"),
+          );
+        }
+
+        if (wantsDetails) {
+          const eventStatus = await store.getEventStatus(ALUMNI_MEET_2027_SLUG);
+          const eventMeta = {
+            ...eventMetaFromStatus(eventStatus),
+            eventIsOpen: eventStatus.eventFound && eventStatus.isOpen,
+          };
+          const refreshed = await refreshManagedRegistration(
+            draft,
+            phoneE164,
+            eventMeta,
+            store,
+          );
+          if (!refreshed.ok) {
+            const msg = refreshed.reason === "cancelled"
+              ? noLongerEditableNotice(locale)
+              : refreshed.reason === "unauthorized"
+              ? unauthorizedEditNotice(locale)
+              : (locale === "ta"
+                ? "உங்கள் பதிவு காணப்படவில்லை."
+                : "Your registration could not be found.");
+            return toOutput(
+              buildMainMenuNavMessage(locale, msg),
+              clearFlowChanges("main_menu"),
+            );
+          }
+
+          return toOutput(
+            buildRegistrationDetailsMessage(
+              locale,
+              formatRegistrationDetailsBody(locale, refreshed.draft, phoneE164),
+              { allowEdit: eventMeta.eventIsOpen },
+            ),
+            setManageFlowChanges("am27_manage_menu", refreshed.draft),
+          );
+        }
+
+        if (wantsEdit) {
+          const eventStatus = await store.getEventStatus(ALUMNI_MEET_2027_SLUG);
+          const eventMeta = {
+            ...eventMetaFromStatus(eventStatus),
+            eventIsOpen: eventStatus.eventFound && eventStatus.isOpen,
+          };
+          if (!eventMeta.eventIsOpen) {
+            const closedMsg = eventClosedMessage(
+              locale,
+              eventStatus.registrationDeadline,
+            );
+            const updatedDraft: ManageFlowDraft = {
+              ...stripManageProposed(draft),
+              ...eventMeta,
+            };
+            return toOutput(
+              buildRegistrationDetailsMessage(
+                locale,
+                formatRegistrationDetailsBody(
+                  locale,
+                  updatedDraft,
+                  phoneE164,
+                  closedMsg,
+                ),
+                { allowEdit: false },
+              ),
+              setManageFlowChanges("am27_manage_menu", updatedDraft),
+            );
+          }
+
+          const refreshed = await refreshManagedRegistration(
+            draft,
+            phoneE164,
+            eventMeta,
+            store,
+          );
+          if (!refreshed.ok) {
+            const msg = refreshed.reason === "cancelled"
+              ? noLongerEditableNotice(locale)
+              : refreshed.reason === "unauthorized"
+              ? unauthorizedEditNotice(locale)
+              : (locale === "ta"
+                ? "உங்கள் பதிவு காணப்படவில்லை."
+                : "Your registration could not be found.");
+            return toOutput(
+              buildMainMenuNavMessage(locale, msg),
+              clearFlowChanges("main_menu"),
+            );
+          }
+
+          const cleanDraft = stripManageProposed(refreshed.draft);
+          return toOutput(
+            buildEditFieldListMessage(
+              locale,
+              formatEditFieldPrompt(locale, cleanDraft),
+            ),
+            setManageFlowChanges("am27_edit_select_field", cleanDraft),
+          );
+        }
+
+        const prefix = isInteractive
+          ? staleSelectionNotice(locale)
+          : (locale === "ta"
+            ? "தயவுசெய்து கீழே உள்ள விருப்பங்களில் ஒன்றைத் தேர்ந்தெடுக்கவும்."
+            : "Please tap one of the options below.");
+        return toOutput(
+          buildManageRegistrationMenuMessage(
+            locale,
+            formatManageMenuBody(locale, draft, prefix),
+            { allowEdit: draft.eventIsOpen !== false },
+          ),
+          {},
+        );
+      }
+
+      case "am27_edit_select_field": {
+        const isListAttendance = isInteractive &&
+          interactiveReply?.type === "list_reply" &&
+          interactiveReply.id === INTERACTIVE_IDS.EDIT_FIELD_ATTENDANCE;
+        const isListFamily = isInteractive &&
+          interactiveReply?.type === "list_reply" &&
+          interactiveReply.id === INTERACTIVE_IDS.EDIT_FIELD_FAMILY;
+        const isListTshirt = isInteractive &&
+          interactiveReply?.type === "list_reply" &&
+          interactiveReply.id === INTERACTIVE_IDS.EDIT_FIELD_TSHIRT;
+
+        if (
+          isListAttendance ||
+          (isText && ["1", "attendance", "attendance status", "பங்கேற்பு"].includes(normalized))
+        ) {
+          return toOutput(
+            buildAttendanceMessage(
+              locale,
+              undefined,
+              editCancelOptions(locale),
+            ),
+            setManageFlowChanges("am27_edit_attendance", draft),
+          );
+        }
+
+        if (
+          isListFamily ||
+          (isText && ["2", "family", "family members", "குடும்பம்"].includes(normalized))
+        ) {
+          const switchingFromIndividual =
+            draft.currentAttendanceStatus !== "attending_with_family";
+          return toOutput(
+            buildTextInputFlowMessage(
+              locale,
+              askEditFamilyCountPrompt(locale, switchingFromIndividual),
+              editCancelOptions(locale),
+            ),
+            setManageFlowChanges("am27_edit_family_count", draft),
+          );
+        }
+
+        if (
+          isListTshirt ||
+          (isText && ["3", "tshirt", "t-shirt", "tshirt size", "size", "டி-ஷர்ட்"].includes(normalized))
+        ) {
+          return toOutput(
+            buildTshirtListMessage(
+              locale,
+              undefined,
+              editCancelOptions(locale),
+            ),
+            setManageFlowChanges("am27_edit_tshirt", draft),
+          );
+        }
+
+        const prefix = isInteractive
+          ? staleSelectionNotice(locale)
+          : (locale === "ta"
+            ? "தயவுசெய்து மாற்ற வேண்டிய விவரத்தைப் பட்டியலில் இருந்து தேர்ந்தெடுக்கவும்."
+            : "Please select a field to update from the list below.");
+        return toOutput(
+          buildEditFieldListMessage(
+            locale,
+            `${prefix}\n\n${formatEditFieldPrompt(locale, draft)}`,
+          ),
+          {},
+        );
+      }
+
+      case "am27_edit_attendance": {
+        if (
+          isButtonId(INTERACTIVE_IDS.ATTEND_INDIVIDUAL) ||
+          (isText && ["1", "individual", "individually", "alone", "தனியாக"].includes(normalized))
+        ) {
+          const next: ManageFlowDraft = {
+            ...draft,
+            proposedAttendanceStatus: "attending_without_family",
+            proposedFamilyMemberCount: 0,
+          };
+          return proceedToTshirtOrConfirm(
+            locale,
+            next,
+            "attending_without_family",
+            0,
+          );
+        }
+
+        if (
+          isButtonId(INTERACTIVE_IDS.ATTEND_FAMILY) ||
+          (isText && ["2", "family", "with family", "குடும்பத்துடன்"].includes(normalized))
+        ) {
+          const next: ManageFlowDraft = {
+            ...draft,
+            proposedAttendanceStatus: "attending_with_family",
+          };
+          return toOutput(
+            buildTextInputFlowMessage(
+              locale,
+              askEditFamilyCountPrompt(locale, false),
+              editCancelOptions(locale),
+            ),
+            setManageFlowChanges("am27_edit_family_count", next),
+          );
+        }
+
+        const prefix = isInteractive
+          ? staleSelectionNotice(locale)
+          : (locale === "ta"
+            ? "தயவுசெய்து கீழே உள்ள விருப்பங்களில் ஒன்றைத் தேர்ந்தெடுக்கவும்."
+            : "Please choose Attend Individually or Attend With Family below.");
+        return toOutput(
+          buildAttendanceMessage(locale, prefix, editCancelOptions(locale)),
+          {},
+        );
+      }
+
+      case "am27_edit_family_count": {
+        if (isInteractive) {
+          return toOutput(
+            buildTextInputFlowMessage(
+              locale,
+              `${staleSelectionNotice(locale)}\n\n${askEditFamilyCountPrompt(locale, false)}`,
+              editCancelOptions(locale),
+            ),
+            {},
+          );
+        }
+        const count = parseFamilyMemberCount(incomingText);
+        if (count === null) {
+          const msg = locale === "ta"
+            ? `தயவுசெய்து 1 முதல் ${MAX_FAMILY_MEMBERS} வரை ஒரு முழு எண்ணை உள்ளிடவும் (உங்களைச் சேர்க்காமல்). தனியாகக் கலந்துகொள்ள மாற்ற, திருத்தம் ரத்து செய்து பங்கேற்பு நிலை → தனியாக என்பதைத் தேர்ந்தெடுக்கவும்.`
+            : `Please enter a whole number from 1 to ${MAX_FAMILY_MEMBERS} (excluding yourself). To attend individually with 0 family members, tap Cancel Editing or restart editing and choose Attendance Status → Attend Individually.`;
+          return toOutput(
+            buildTextInputFlowMessage(locale, msg, editCancelOptions(locale)),
+            {},
+          );
+        }
+        const next: ManageFlowDraft = {
+          ...draft,
+          proposedAttendanceStatus: "attending_with_family",
+          proposedFamilyMemberCount: count,
+        };
+        return proceedToTshirtOrConfirm(
+          locale,
+          next,
+          "attending_with_family",
+          count,
+        );
+      }
+
+      case "am27_edit_tshirt": {
+        const size: TshirtSize | null = isInteractive
+          ? (
+            interactiveReply?.type === "list_reply"
+              ? (TSHIRT_ID_TO_SIZE[interactiveReply.id] ?? null)
+              : null
+          )
+          : parseTshirtSize(incomingText);
+        if (!size) {
+          const prefix = isInteractive
+            ? staleSelectionNotice(locale)
+            : (locale === "ta"
+              ? "தயவுசெய்து சரியான டி-ஷர்ட் அளவைப் பட்டியலில் இருந்து தேர்ந்தெடுக்கவும் (S, M, L, XL, XXL, 3XL)."
+              : "Please select a valid T-shirt size from the list (S, M, L, XL, XXL, or 3XL).");
+          return toOutput(
+            buildTshirtListMessage(locale, prefix, editCancelOptions(locale)),
+            {},
+          );
+        }
+
+        const effectiveAtt: AttendanceStatus =
+          draft.proposedAttendanceStatus ??
+          draft.currentAttendanceStatus ??
+          "attending_without_family";
+        const effectiveFam = effectiveAtt === "attending_with_family"
+          ? (draft.proposedFamilyMemberCount ?? draft.currentFamilyMemberCount ?? 0)
+          : 0;
+
+        if (effectiveAtt === "attending_with_family" && effectiveFam < 1) {
+          const next: ManageFlowDraft = {
+            ...draft,
+            proposedAttendanceStatus: "attending_with_family",
+            proposedTshirtSize: size,
+          };
+          return toOutput(
+            buildTextInputFlowMessage(
+              locale,
+              askEditFamilyCountPrompt(locale, false),
+              editCancelOptions(locale),
+            ),
+            setManageFlowChanges("am27_edit_family_count", next),
+          );
+        }
+
+        const next: ManageFlowDraft = {
+          ...draft,
+          proposedAttendanceStatus: effectiveAtt,
+          proposedFamilyMemberCount: effectiveFam,
+          proposedTshirtSize: size,
+        };
+        return toOutput(
+          buildEditConfirmMessage(
+            locale,
+            formatEditConfirmBody(locale, next, effectiveAtt, effectiveFam, size),
+          ),
+          setManageFlowChanges("am27_edit_confirm", next),
+        );
+      }
+
+      case "am27_edit_confirm": {
+        if (
+          isButtonId(INTERACTIVE_IDS.RESTART_EDIT) ||
+          (isText && ["2", "restart", "மீண்டும்"].includes(normalized))
+        ) {
+          const cleanDraft = stripManageProposed(draft);
+          return toOutput(
+            buildEditFieldListMessage(
+              locale,
+              formatEditFieldPrompt(locale, cleanDraft),
+            ),
+            setManageFlowChanges("am27_edit_select_field", cleanDraft),
+          );
+        }
+
+        if (isText && CANCEL_MENU_COMMANDS.has(normalized)) {
+          return toOutput(
+            buildMainMenuMessage(locale, editCancelledNotice(locale)),
+            clearFlowChanges("main_menu"),
+          );
+        }
+
+        if (
+          isButtonId(INTERACTIVE_IDS.CONFIRM_EDIT) ||
+          (isText && ["1", "yes", "confirm", "save", "y", "ஆம்", "உறுதி"].includes(normalized))
+        ) {
+          const proposedAtt: AttendanceStatus =
+            draft.proposedAttendanceStatus ??
+            draft.currentAttendanceStatus ??
+            "attending_without_family";
+          const proposedFam = proposedAtt === "attending_with_family"
+            ? (draft.proposedFamilyMemberCount ?? draft.currentFamilyMemberCount ?? 0)
+            : 0;
+          const proposedTshirt = draft.proposedTshirtSize ?? draft.currentTshirtSize;
+
+          if (
+            !draft.registrationSource ||
+            !draft.registrationId ||
+            !draft.rowVersion ||
+            !proposedTshirt ||
+            (proposedAtt === "attending_with_family" &&
+              (proposedFam < 1 || proposedFam > MAX_FAMILY_MEMBERS)) ||
+            (proposedAtt === "attending_without_family" && proposedFam !== 0)
+          ) {
+            return await startRegistrationManagement(
+              locale,
+              phoneE164,
+              claim,
+              nowMs,
+              store,
+            );
+          }
+
+          const result = await store.updateEventRegistration({
+            eventSlug: ALUMNI_MEET_2027_SLUG,
+            conversationId: claim.conversationId,
+            phoneE164,
+            registrationSource: draft.registrationSource,
+            registrationId: draft.registrationId,
+            verifiedUserId: draft.registrationSource === "website"
+              ? (draft.verifiedUserId ?? null)
+              : null,
+            expectedRowVersion: draft.rowVersion,
+            attendanceStatus: proposedAtt,
+            familyMemberCount: proposedFam,
+            tshirtSize: proposedTshirt,
+          });
+
+          if (result.outcome === "updated") {
+            const eventMeta = {
+              eventTitle: draft.eventTitle || DEFAULT_EVENT_TITLE,
+              eventDate: draft.eventDate,
+              eventLocation: draft.eventLocation,
+              eventIsOpen: draft.eventIsOpen,
+            };
+            const updatedDraft: ManageFlowDraft = {
+              ...eventMeta,
+              registrationSource: result.registrationSource,
+              registrationId: result.registrationId ?? draft.registrationId,
+              ...(result.registrationCode ?? draft.registrationCode
+                ? { registrationCode: result.registrationCode ?? draft.registrationCode }
+                : {}),
+              ...(draft.verifiedUserId ? { verifiedUserId: draft.verifiedUserId } : {}),
+              ...(result.alumniId ?? draft.alumniId
+                ? { alumniId: result.alumniId ?? draft.alumniId }
+                : {}),
+              fullName: result.fullName ?? draft.fullName,
+              department: result.department ?? draft.department,
+              passOutYear: result.passOutYear ?? draft.passOutYear,
+              currentAttendanceStatus: result.attendanceStatus ?? proposedAtt,
+              currentFamilyMemberCount: result.familyMemberCount ?? proposedFam,
+              currentTotalParticipants: result.totalParticipants ?? (1 + proposedFam),
+              currentTshirtSize: result.tshirtSize ?? proposedTshirt,
+              rowVersion: result.rowVersion ?? draft.rowVersion + 1,
+              createdAt: result.createdAt ?? draft.createdAt,
+              updatedAt: result.updatedAt ?? draft.updatedAt,
+            };
+
+            const header = locale === "ta"
+              ? "✅ உங்கள் ALUMNI MEET 2027 பதிவு மாற்றங்கள் சேமிக்கப்பட்டன!"
+              : "✅ Your ALUMNI MEET 2027 registration has been updated!";
+            return toOutput(
+              buildMainMenuNavMessage(
+                locale,
+                formatRegistrationDetailsBody(locale, updatedDraft, phoneE164, header),
+              ),
+              clearFlowChanges("main_menu"),
+            );
+          }
+
+          if (result.outcome === "concurrency_conflict") {
+            const refreshedDraft: ManageFlowDraft = {
+              eventTitle: draft.eventTitle || DEFAULT_EVENT_TITLE,
+              eventDate: draft.eventDate,
+              eventLocation: draft.eventLocation,
+              eventIsOpen: draft.eventIsOpen,
+              registrationSource: result.registrationSource,
+              registrationId: result.registrationId ?? draft.registrationId,
+              ...(result.registrationCode ?? draft.registrationCode
+                ? { registrationCode: result.registrationCode ?? draft.registrationCode }
+                : {}),
+              ...(draft.verifiedUserId ? { verifiedUserId: draft.verifiedUserId } : {}),
+              ...(result.alumniId ?? draft.alumniId
+                ? { alumniId: result.alumniId ?? draft.alumniId }
+                : {}),
+              fullName: result.fullName ?? draft.fullName,
+              department: result.department ?? draft.department,
+              passOutYear: result.passOutYear ?? draft.passOutYear,
+              ...(result.attendanceStatus
+                ? { currentAttendanceStatus: result.attendanceStatus }
+                : draft.currentAttendanceStatus
+                ? { currentAttendanceStatus: draft.currentAttendanceStatus }
+                : {}),
+              currentFamilyMemberCount: result.familyMemberCount ??
+                draft.currentFamilyMemberCount ?? 0,
+              currentTotalParticipants: result.totalParticipants ??
+                draft.currentTotalParticipants ?? 1,
+              ...(result.tshirtSize
+                ? { currentTshirtSize: result.tshirtSize }
+                : draft.currentTshirtSize
+                ? { currentTshirtSize: draft.currentTshirtSize }
+                : {}),
+              rowVersion: result.rowVersion ?? draft.rowVersion,
+              createdAt: result.createdAt ?? draft.createdAt,
+              updatedAt: result.updatedAt ?? draft.updatedAt,
+            };
+
+            return toOutput(
+              buildManageRegistrationMenuMessage(
+                locale,
+                formatManageMenuBody(
+                  locale,
+                  refreshedDraft,
+                  concurrencyConflictNotice(locale),
+                ),
+                { allowEdit: true },
+              ),
+              setManageFlowChanges("am27_manage_menu", refreshedDraft),
+            );
+          }
+
+          if (result.outcome === "event_closed") {
+            return toOutput(
+              buildMainMenuNavMessage(locale, eventClosedMessage(locale, null)),
+              clearFlowChanges("main_menu"),
+            );
+          }
+
+          if (result.outcome === "registration_cancelled") {
+            return toOutput(
+              buildMainMenuNavMessage(locale, noLongerEditableNotice(locale)),
+              clearFlowChanges("main_menu"),
+            );
+          }
+
+          if (result.outcome === "unauthorized") {
+            return toOutput(
+              buildMainMenuNavMessage(locale, unauthorizedEditNotice(locale)),
+              clearFlowChanges("main_menu"),
+            );
+          }
+
+          return toOutput(
+            buildMainMenuNavMessage(locale, noLongerEditableNotice(locale)),
+            clearFlowChanges("main_menu"),
+          );
+        }
+
+        const proposedAtt: AttendanceStatus =
+          draft.proposedAttendanceStatus ??
+          draft.currentAttendanceStatus ??
+          "attending_without_family";
+        const proposedFam = proposedAtt === "attending_with_family"
+          ? (draft.proposedFamilyMemberCount ?? draft.currentFamilyMemberCount ?? 0)
+          : 0;
+        const proposedTshirt = draft.proposedTshirtSize ?? draft.currentTshirtSize ?? "M";
+        const prefix = isInteractive
+          ? staleSelectionNotice(locale)
+          : (locale === "ta"
+            ? "தயவுசெய்து உறுதிசெய்து சேமி, மீண்டும் திருத்து, அல்லது திருத்தம் ரத்து என்பதைத் தேர்ந்தெடுக்கவும்."
+            : "Please tap Confirm & Save, Restart Editing, or Cancel Editing.");
+        return toOutput(
+          buildEditConfirmMessage(
+            locale,
+            `${prefix}\n\n${formatEditConfirmBody(locale, draft, proposedAtt, proposedFam, proposedTshirt)}`,
+          ),
+          {},
+        );
+      }
+
+      default:
+        return toOutput(
+          buildMainMenuMessage(locale),
+          clearFlowChanges("main_menu"),
+        );
+    }
+  }
+
   // Main menu handling.
   if (
     isButtonId(INTERACTIVE_IDS.EVENT_REGISTER) ||
@@ -1602,25 +3135,12 @@ export async function processWhatsAppMessage(
     isButtonId(INTERACTIVE_IDS.EVENT_STATUS) ||
     (isText && ["2", "status", "my registration", "எனது பதிவு", "நிலை"].includes(normalized))
   ) {
-    const existing = await store.getRegistrationByPhone(
-      ALUMNI_MEET_2027_SLUG,
+    return await startRegistrationManagement(
+      locale,
       phoneE164,
-    );
-    if (!existing) {
-      const msg = locale === "ta"
-        ? "இந்த WhatsApp எண்ணில் ALUMNI MEET 2027 பதிவு எதுவும் இல்லை."
-        : "No ALUMNI MEET 2027 WhatsApp registration was found for this number.";
-      return toOutput(
-        buildNotRegisteredStatusMessage(locale, msg),
-        clearFlowChanges("main_menu"),
-      );
-    }
-    return toOutput(
-      buildMainMenuNavMessage(
-        locale,
-        existingRegistrationMessage(locale, existing, phoneE164, DEFAULT_EVENT_TITLE),
-      ),
-      clearFlowChanges("main_menu"),
+      claim,
+      nowMs,
+      store,
     );
   }
 

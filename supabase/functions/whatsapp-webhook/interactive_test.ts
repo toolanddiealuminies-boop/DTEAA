@@ -4,10 +4,16 @@ import {
   TSHIRT_ID_TO_SIZE,
   buildAttendanceMessage,
   buildConfirmProfileMessage,
+  buildEditConfirmMessage,
+  buildEditFieldListMessage,
+  buildExistingRegistrationNavMessage,
   buildLanguagePromptMessage,
   buildMainMenuMessage,
   buildMainMenuNavMessage,
+  buildManageRegistrationMenuMessage,
+  buildManageVerifyAlumniMessage,
   buildNotRegisteredStatusMessage,
+  buildRegistrationDetailsMessage,
   buildSummaryMessage,
   buildTextInputFlowMessage,
   buildTextReply,
@@ -15,6 +21,7 @@ import {
   buildVerifyAlumniMessage,
   extractInboundInteractiveReply,
   extractInboundTemplateButtonReply,
+  getCancelEditLabel,
   validateInteractivePayload,
   type WhatsAppInteractiveButtonPayload,
   type WhatsAppInteractiveListPayload,
@@ -536,5 +543,121 @@ Deno.test("extractInboundTemplateButtonReply parses template quick reply buttons
       extractInboundTemplateButtonReply(invalid) === null,
       "Expected invalid button object rejected",
     );
+  }
+});
+
+Deno.test("registration management and edit interactive IDs and EN/TA builders pass Meta validation", () => {
+  const newIds: Record<string, string> = {
+    VIEW_REG_DETAILS: "VIEW_REG_DETAILS",
+    EDIT_REGISTRATION: "EDIT_REGISTRATION",
+    EDIT_FIELD_ATTENDANCE: "EDIT_FIELD_ATTENDANCE",
+    EDIT_FIELD_FAMILY: "EDIT_FIELD_FAMILY",
+    EDIT_FIELD_TSHIRT: "EDIT_FIELD_TSHIRT",
+    CONFIRM_EDIT: "CONFIRM_EDIT",
+    RESTART_EDIT: "RESTART_EDIT",
+    CANCEL_EDIT: "CANCEL_EDIT",
+  };
+  for (const [key, expected] of Object.entries(newIds)) {
+    const actual = (INTERACTIVE_IDS as Record<string, string>)[key];
+    assert(actual === expected, `Expected INTERACTIVE_IDS.${key} === ${expected}, got ${actual}`);
+  }
+
+  for (const locale of ["en", "ta"] as Locale[]) {
+    const cancelOpts = {
+      cancelId: INTERACTIVE_IDS.CANCEL_EDIT,
+      cancelLabel: getCancelEditLabel(locale),
+    };
+    const builders = [
+      {
+        name: `manage_menu_open(${locale})`,
+        msg: buildManageRegistrationMenuMessage(locale, "Found registration", { allowEdit: true }),
+      },
+      {
+        name: `manage_menu_closed(${locale})`,
+        msg: buildManageRegistrationMenuMessage(locale, "Found registration", { allowEdit: false }),
+      },
+      {
+        name: `reg_details_open(${locale})`,
+        msg: buildRegistrationDetailsMessage(locale, "Details", { allowEdit: true }),
+      },
+      {
+        name: `reg_details_closed(${locale})`,
+        msg: buildRegistrationDetailsMessage(locale, "Details", { allowEdit: false }),
+      },
+      {
+        name: `manage_verify(${locale})`,
+        msg: buildManageVerifyAlumniMessage(locale, "Enter year"),
+      },
+      {
+        name: `edit_field_list(${locale})`,
+        msg: buildEditFieldListMessage(locale, "Choose field"),
+      },
+      {
+        name: `edit_confirm(${locale})`,
+        msg: buildEditConfirmMessage(locale, "Confirm changes"),
+      },
+      {
+        name: `existing_reg_nav(${locale})`,
+        msg: buildExistingRegistrationNavMessage(locale, "Already registered"),
+      },
+      {
+        name: `edit_attendance(${locale})`,
+        msg: buildAttendanceMessage(locale, undefined, cancelOpts),
+      },
+      {
+        name: `edit_text_input(${locale})`,
+        msg: buildTextInputFlowMessage(locale, "Enter family count", cancelOpts),
+      },
+      {
+        name: `edit_tshirt_list(${locale})`,
+        msg: buildTshirtListMessage(locale, undefined, cancelOpts),
+      },
+    ];
+
+    for (const { name, msg } of builders) {
+      assert(msg.type === "interactive", `${name} must be interactive`);
+      const check = validateInteractivePayload(msg.interactive);
+      assert(
+        check.valid,
+        `${name} failed Meta validation: ${check.valid ? "" : check.reason}`,
+      );
+      if (msg.interactive.type === "button") {
+        assert(
+          msg.interactive.action.buttons.length <= META_LIMITS.MAX_REPLY_BUTTONS,
+          `${name} exceeds max 3 buttons`,
+        );
+        for (const btn of msg.interactive.action.buttons) {
+          assert(
+            btn.reply.title.length <= META_LIMITS.MAX_BUTTON_TITLE_CHARS &&
+              [...btn.reply.title].length <= META_LIMITS.MAX_BUTTON_TITLE_CHARS,
+            `${name} button "${btn.reply.title}" exceeds ${META_LIMITS.MAX_BUTTON_TITLE_CHARS} chars (len=${btn.reply.title.length})`,
+          );
+        }
+      } else {
+        assert(
+          msg.interactive.action.button.length <= META_LIMITS.MAX_LIST_BUTTON_CHARS,
+          `${name} list button exceeds 20 chars`,
+        );
+        const totalRows = msg.interactive.action.sections.reduce(
+          (acc, s) => acc + s.rows.length,
+          0,
+        );
+        assert(totalRows <= META_LIMITS.MAX_LIST_ROWS, `${name} exceeds max 10 rows`);
+        for (const section of msg.interactive.action.sections) {
+          if (section.title) {
+            assert(
+              section.title.length <= META_LIMITS.MAX_LIST_SECTION_TITLE_CHARS,
+              `${name} section title "${section.title}" exceeds 24 chars`,
+            );
+          }
+          for (const row of section.rows) {
+            assert(
+              row.title.length <= META_LIMITS.MAX_LIST_ROW_TITLE_CHARS,
+              `${name} row title "${row.title}" exceeds 24 chars`,
+            );
+          }
+        }
+      }
+    }
   }
 });

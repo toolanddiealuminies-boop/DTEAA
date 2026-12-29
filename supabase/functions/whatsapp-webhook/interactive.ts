@@ -23,6 +23,14 @@ export const INTERACTIVE_IDS = {
   VERIFY_SKIP: "VERIFY_SKIP",
   PROFILE_CONFIRM: "PROFILE_CONFIRM",
   PROFILE_DECLINE: "PROFILE_DECLINE",
+  VIEW_REG_DETAILS: "VIEW_REG_DETAILS",
+  EDIT_REGISTRATION: "EDIT_REGISTRATION",
+  EDIT_FIELD_ATTENDANCE: "EDIT_FIELD_ATTENDANCE",
+  EDIT_FIELD_FAMILY: "EDIT_FIELD_FAMILY",
+  EDIT_FIELD_TSHIRT: "EDIT_FIELD_TSHIRT",
+  CONFIRM_EDIT: "CONFIRM_EDIT",
+  RESTART_EDIT: "RESTART_EDIT",
+  CANCEL_EDIT: "CANCEL_EDIT",
 } as const;
 
 export type InteractiveId =
@@ -437,6 +445,20 @@ const LABELS = {
     locale === "ta" ? "டி-ஷர்ட் அளவுகள்" : "T-Shirt Sizes",
   tshirtSectionNav: (locale: Locale) =>
     locale === "ta" ? "வழிசெலுத்தல்" : "Navigation",
+  viewDetails: (locale: Locale) =>
+    locale === "ta" ? "விவரங்கள்" : "View Details",
+  editReg: (locale: Locale) =>
+    locale === "ta" ? "பதிவை மாற்று" : "Edit Registration",
+  confirmSave: (locale: Locale) =>
+    locale === "ta" ? "உறுதிசெய்து சேமி" : "Confirm & Save",
+  restartEdit: (locale: Locale) =>
+    locale === "ta" ? "மீண்டும் திருத்து" : "Restart Editing",
+  cancelEdit: (locale: Locale) =>
+    locale === "ta" ? "திருத்தம் ரத்து" : "Cancel Editing",
+  selectFieldBtn: (locale: Locale) =>
+    locale === "ta" ? "விவரம் தேர்ந்தெடு" : "Select Field",
+  editableFieldsSection: (locale: Locale) =>
+    locale === "ta" ? "மாற்றக்கூடிய விவரம்" : "Editable Fields",
   footerDefault: (locale: Locale) =>
     locale === "ta"
       ? "கீழே உள்ள பொத்தானைப் பயன்படுத்தவும்"
@@ -627,16 +649,22 @@ export function buildConfirmProfileMessage(
   );
 }
 
+export type FlowCancelOptions = {
+  cancelId?: string;
+  cancelLabel?: string;
+};
+
 export function buildTextInputFlowMessage(
   locale: Locale,
   bodyText: string,
+  options?: FlowCancelOptions,
 ): OutboundReply {
   return makeButtonReply(
     bodyText,
     [
       replyButton(
-        INTERACTIVE_IDS.CANCEL_REGISTRATION,
-        LABELS.cancelReg(locale),
+        options?.cancelId ?? INTERACTIVE_IDS.CANCEL_REGISTRATION,
+        options?.cancelLabel ?? LABELS.cancelReg(locale),
       ),
       replyButton(INTERACTIVE_IDS.MAIN_MENU, LABELS.mainMenu(locale)),
     ],
@@ -651,6 +679,7 @@ export function buildTextInputFlowMessage(
 export function buildAttendanceMessage(
   locale: Locale,
   prefix?: string,
+  options?: FlowCancelOptions,
 ): OutboundReply {
   const coreBody = locale === "ta"
     ? "ALUMNI MEET 2027-ல் நீங்கள் எவ்வாறு கலந்துகொள்ள உள்ளீர்கள்?"
@@ -666,8 +695,8 @@ export function buildAttendanceMessage(
       ),
       replyButton(INTERACTIVE_IDS.ATTEND_FAMILY, LABELS.attendFamily(locale)),
       replyButton(
-        INTERACTIVE_IDS.CANCEL_REGISTRATION,
-        LABELS.cancelReg(locale),
+        options?.cancelId ?? INTERACTIVE_IDS.CANCEL_REGISTRATION,
+        options?.cancelLabel ?? LABELS.cancelReg(locale),
       ),
     ],
     {
@@ -680,6 +709,7 @@ export function buildAttendanceMessage(
 export function buildTshirtListMessage(
   locale: Locale,
   prefix?: string,
+  options?: FlowCancelOptions,
 ): OutboundReply {
   const coreBody = locale === "ta"
     ? "உங்கள் டி-ஷர்ட் அளவைப் பட்டியலில் இருந்து தேர்ந்தெடுக்கவும் (பங்கேற்கும் ஒவ்வொருவருக்கும் ஒரு டி-ஷர்ட்)."
@@ -704,13 +734,18 @@ export function buildTshirtListMessage(
       { id: INTERACTIVE_IDS.TSHIRT_3XL, title: "3XL", description: "Triple Extra Large size" },
     ];
 
+  const isCancelEdit = options?.cancelId === INTERACTIVE_IDS.CANCEL_EDIT;
   const navRows: WhatsAppListRow[] = [
     {
-      id: INTERACTIVE_IDS.CANCEL_REGISTRATION,
-      title: LABELS.cancelReg(locale),
-      description: locale === "ta"
-        ? "பதிவு செயல்முறையை ரத்து செய்ய"
-        : "Stop and discard this draft",
+      id: options?.cancelId ?? INTERACTIVE_IDS.CANCEL_REGISTRATION,
+      title: options?.cancelLabel ?? LABELS.cancelReg(locale),
+      description: isCancelEdit
+        ? (locale === "ta"
+          ? "மாற்றங்களைச் சேமிக்காமல் நிறுத்த"
+          : "Exit editing without saving")
+        : (locale === "ta"
+          ? "பதிவு செயல்முறையை ரத்து செய்ய"
+          : "Stop and discard this draft"),
     },
     {
       id: INTERACTIVE_IDS.MAIN_MENU,
@@ -790,4 +825,172 @@ export function buildNotRegisteredStatusMessage(
       footer: LABELS.footerDefault(locale),
     },
   );
+}
+
+export function buildExistingRegistrationNavMessage(
+  locale: Locale,
+  bodyText: string,
+): OutboundReply {
+  return makeButtonReply(
+    bodyText,
+    [
+      replyButton(INTERACTIVE_IDS.EVENT_STATUS, LABELS.viewStatus(locale)),
+      replyButton(INTERACTIVE_IDS.MAIN_MENU, LABELS.mainMenu(locale)),
+    ],
+    {
+      header: locale === "ta" ? "பதிவு நிலை" : "Registration Status",
+      footer: LABELS.footerDefault(locale),
+    },
+  );
+}
+
+export function buildManageVerifyAlumniMessage(
+  locale: Locale,
+  bodyText: string,
+): OutboundReply {
+  return makeButtonReply(
+    bodyText,
+    [replyButton(INTERACTIVE_IDS.MAIN_MENU, LABELS.mainMenu(locale))],
+    {
+      header: locale === "ta" ? "சுயவிவர சரிபார்ப்பு" : "Verify Alumni",
+      footer: locale === "ta"
+        ? "ஆண்டை (YYYY) தட்டச்சு செய்யவும்"
+        : "Type your year (YYYY) or tap below",
+    },
+  );
+}
+
+export function buildManageRegistrationMenuMessage(
+  locale: Locale,
+  bodyText: string,
+  options?: { allowEdit?: boolean },
+): OutboundReply {
+  const buttons: WhatsAppReplyButton[] = [
+    replyButton(INTERACTIVE_IDS.VIEW_REG_DETAILS, LABELS.viewDetails(locale)),
+  ];
+  if (options?.allowEdit !== false) {
+    buttons.push(
+      replyButton(INTERACTIVE_IDS.EDIT_REGISTRATION, LABELS.editReg(locale)),
+    );
+  }
+  buttons.push(replyButton(INTERACTIVE_IDS.MAIN_MENU, LABELS.mainMenu(locale)));
+
+  return makeButtonReply(bodyText, buttons, {
+    header: locale === "ta" ? "எனது பதிவு" : "My Registration",
+    footer: LABELS.footerDefault(locale),
+  });
+}
+
+export function buildRegistrationDetailsMessage(
+  locale: Locale,
+  bodyText: string,
+  options?: { allowEdit?: boolean },
+): OutboundReply {
+  const buttons: WhatsAppReplyButton[] = [];
+  if (options?.allowEdit !== false) {
+    buttons.push(
+      replyButton(INTERACTIVE_IDS.EDIT_REGISTRATION, LABELS.editReg(locale)),
+    );
+  }
+  buttons.push(replyButton(INTERACTIVE_IDS.MAIN_MENU, LABELS.mainMenu(locale)));
+
+  return makeButtonReply(bodyText, buttons, {
+    header: locale === "ta" ? "பதிவு விவரங்கள்" : "Registration Details",
+    footer: LABELS.footerDefault(locale),
+  });
+}
+
+export function buildEditFieldListMessage(
+  locale: Locale,
+  bodyText: string,
+): OutboundReply {
+  const fieldRows: WhatsAppListRow[] = locale === "ta"
+    ? [
+      {
+        id: INTERACTIVE_IDS.EDIT_FIELD_ATTENDANCE,
+        title: "பங்கேற்பு நிலை",
+        description: "தனியாக அல்லது குடும்பத்துடன்",
+      },
+      {
+        id: INTERACTIVE_IDS.EDIT_FIELD_FAMILY,
+        title: "குடும்ப உறுப்பினர்",
+        description: "உடன் வருவோர் எண்ணிக்கை (1–20)",
+      },
+      {
+        id: INTERACTIVE_IDS.EDIT_FIELD_TSHIRT,
+        title: "டி-ஷர்ட் அளவு",
+        description: "S, M, L, XL, XXL அல்லது 3XL",
+      },
+    ]
+    : [
+      {
+        id: INTERACTIVE_IDS.EDIT_FIELD_ATTENDANCE,
+        title: "Attendance Status",
+        description: "Individual or with family",
+      },
+      {
+        id: INTERACTIVE_IDS.EDIT_FIELD_FAMILY,
+        title: "Family Members",
+        description: "Accompanying count (1–20)",
+      },
+      {
+        id: INTERACTIVE_IDS.EDIT_FIELD_TSHIRT,
+        title: "T-Shirt Size",
+        description: "S, M, L, XL, XXL, or 3XL",
+      },
+    ];
+
+  const navRows: WhatsAppListRow[] = [
+    {
+      id: INTERACTIVE_IDS.CANCEL_EDIT,
+      title: LABELS.cancelEdit(locale),
+      description: locale === "ta"
+        ? "மாற்றங்களைச் சேமிக்காமல் நிறுத்த"
+        : "Exit editing without saving",
+    },
+    {
+      id: INTERACTIVE_IDS.MAIN_MENU,
+      title: LABELS.mainMenu(locale),
+      description: locale === "ta"
+        ? "முதன்மை மெனுவுக்குத் திரும்ப"
+        : "Return to the main menu",
+    },
+  ];
+
+  return makeListReply(
+    bodyText,
+    LABELS.selectFieldBtn(locale),
+    [
+      { title: LABELS.editableFieldsSection(locale), rows: fieldRows },
+      { title: LABELS.tshirtSectionNav(locale), rows: navRows },
+    ],
+    {
+      header: locale === "ta" ? "பதிவை திருத்து" : "Edit Registration",
+      footer: locale === "ta"
+        ? "மாற்ற வேண்டிய விவரத்தைத் தேர்ந்தெடுக்கவும்"
+        : "Tap below to choose a field",
+    },
+  );
+}
+
+export function buildEditConfirmMessage(
+  locale: Locale,
+  bodyText: string,
+): OutboundReply {
+  return makeButtonReply(
+    bodyText,
+    [
+      replyButton(INTERACTIVE_IDS.CONFIRM_EDIT, LABELS.confirmSave(locale)),
+      replyButton(INTERACTIVE_IDS.RESTART_EDIT, LABELS.restartEdit(locale)),
+      replyButton(INTERACTIVE_IDS.CANCEL_EDIT, LABELS.cancelEdit(locale)),
+    ],
+    {
+      header: locale === "ta" ? "மாற்றங்களை உறுதிசெய்" : "Confirm Changes",
+      footer: LABELS.footerDefault(locale),
+    },
+  );
+}
+
+export function getCancelEditLabel(locale: Locale): string {
+  return LABELS.cancelEdit(locale);
 }

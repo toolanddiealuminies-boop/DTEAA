@@ -61,9 +61,28 @@ export interface AlumniEvent {
 
 const EVENT_COLUMNS = 'id, slug, title, date, location, description, registration_deadline, banner_url';
 const REGISTRATION_COLUMNS =
-  'id, user_id, alumni_id, attendance_status, family_member_count, total_participants, tshirt_size, created_at, updated_at';
+  'id, user_id, alumni_id, attendance_status, family_member_count, total_participants, tshirt_size, row_version, created_at, updated_at';
 const WHATSAPP_REGISTRATION_COLUMNS =
-  'id, event_id, conversation_id, phone_e164, registrant_type, matched_user_id, matched_alumni_id, match_status, full_name, department, pass_out_year, attendance_status, family_member_count, total_participants, tshirt_size, registration_status, registration_code, preferred_language, created_at, updated_at';
+  'id, event_id, conversation_id, phone_e164, registrant_type, matched_user_id, matched_alumni_id, match_status, full_name, department, pass_out_year, attendance_status, family_member_count, total_participants, tshirt_size, registration_status, registration_code, preferred_language, row_version, created_at, updated_at';
+
+export const CONCURRENCY_CONFLICT_MESSAGE =
+  'Your registration was updated elsewhere (for example, via WhatsApp). Please reload to review the latest details before saving.';
+
+export class ConcurrencyConflictError extends Error {
+  readonly isConcurrencyConflict = true;
+
+  constructor(message = CONCURRENCY_CONFLICT_MESSAGE) {
+    super(message);
+    this.name = 'ConcurrencyConflictError';
+  }
+}
+
+export const isConcurrencyConflictError = (err: unknown): boolean =>
+  err instanceof ConcurrencyConflictError ||
+  (typeof err === 'object' &&
+    err !== null &&
+    'isConcurrencyConflict' in err &&
+    (err as { isConcurrencyConflict?: unknown }).isConcurrencyConflict === true);
 
 // --- Rules -----------------------------------------------------------------
 
@@ -152,7 +171,31 @@ export const saveRegistration = async (
   status: AttendanceStatus,
   familyMembers: number,
   tshirtSize: TshirtSize | null,
+  existingRegistration?: Pick<AlumniEventRegistration, 'id' | 'row_version'> | null,
 ): Promise<AlumniEventRegistration> => {
+  const payload = {
+    attendance_status: status,
+    attending: status !== 'not_attending',
+    family_member_count: familyMembers,
+    total_participants: getTotalAttendees(status, familyMembers),
+    tshirt_size: status === 'not_attending' ? null : tshirtSize,
+  };
+
+  if (existingRegistration?.id && typeof existingRegistration.row_version === 'number') {
+    const { data, error } = await supabase
+      .from('event_registrations')
+      .update(payload)
+      .eq('id', existingRegistration.id)
+      .eq('user_id', userId)
+      .eq('event_id', ALUMNI_MEET_SLUG)
+      .eq('row_version', existingRegistration.row_version)
+      .select(REGISTRATION_COLUMNS)
+      .maybeSingle();
+    if (error) throw toUserError(error, 'Could not save your registration. Please try again.');
+    if (!data) throw new ConcurrencyConflictError();
+    return data as AlumniEventRegistration;
+  }
+
   const { data, error } = await supabase
     .from('event_registrations')
     .upsert(
@@ -160,11 +203,7 @@ export const saveRegistration = async (
         user_id: userId,
         alumni_id: alumniId,
         event_id: ALUMNI_MEET_SLUG,
-        attendance_status: status,
-        attending: status !== 'not_attending',
-        family_member_count: familyMembers,
-        total_participants: getTotalAttendees(status, familyMembers),
-        tshirt_size: status === 'not_attending' ? null : tshirtSize,
+        ...payload,
       },
       { onConflict: 'user_id,event_id' },
     )

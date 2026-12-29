@@ -7,6 +7,7 @@ import {
   type ConversationChanges,
   type DeliveryStatus,
   type Locale,
+  type RegistrationSource,
   type SafeDbErrorDiagnostics,
   type TshirtSize,
   type WhatsAppRegistrantType,
@@ -22,6 +23,13 @@ import type {
   CreateWhatsAppRegistrationOutcome,
   CreateWhatsAppRegistrationResult,
   RegistrationDataGateway,
+  UnifiedLookupStatus,
+  UnifiedRegistrationLookupResult,
+  UpdateEventRegistrationInput,
+  UpdateEventRegistrationOutcome,
+  UpdateEventRegistrationResult,
+  VerifiedWebRegistrationResult,
+  VerifiedWebRegistrationStatus,
   WhatsAppEventStatus,
   WhatsAppRegistrationSummary,
 } from "./registration_flow.ts";
@@ -242,6 +250,66 @@ type CreateRegistrationRow = {
   total_participants: number | null;
   tshirt_size: TshirtSize | null;
   created_at: string | null;
+};
+
+type UnifiedLookupRow = {
+  lookup_status: UnifiedLookupStatus;
+  registration_source: RegistrationSource | null;
+  registration_id: string | null;
+  registration_code: string | null;
+  user_id: string | null;
+  alumni_id: string | null;
+  registrant_type: WhatsAppRegistrantType | null;
+  full_name: string | null;
+  department: string | null;
+  pass_out_year: string | null;
+  phone_e164: string | null;
+  attendance_status: AttendanceStatus | null;
+  family_member_count: number | null;
+  total_participants: number | null;
+  tshirt_size: TshirtSize | null;
+  registration_status: string | null;
+  row_version: number | null;
+  created_at: string | null;
+  updated_at: string | null;
+  alumni_match_count: number;
+  candidate_user_id: string | null;
+  candidate_pass_out_year: string | null;
+};
+
+type VerifiedWebRegistrationRow = {
+  found_status: VerifiedWebRegistrationStatus;
+  registration_id: string | null;
+  user_id: string | null;
+  alumni_id: string | null;
+  full_name: string | null;
+  department: string | null;
+  pass_out_year: string | null;
+  attendance_status: AttendanceStatus | null;
+  family_member_count: number | null;
+  total_participants: number | null;
+  tshirt_size: TshirtSize | null;
+  row_version: number | null;
+  created_at: string | null;
+  updated_at: string | null;
+};
+
+type UpdateRegistrationRow = {
+  outcome: UpdateEventRegistrationOutcome;
+  registration_source: RegistrationSource;
+  registration_id: string | null;
+  registration_code: string | null;
+  alumni_id: string | null;
+  full_name: string | null;
+  department: string | null;
+  pass_out_year: string | null;
+  attendance_status: AttendanceStatus | null;
+  family_member_count: number | null;
+  total_participants: number | null;
+  tshirt_size: TshirtSize | null;
+  row_version: number | null;
+  created_at: string | null;
+  updated_at: string | null;
 };
 
 function firstRow<T>(data: unknown): T | null {
@@ -644,6 +712,190 @@ export function createSupabaseWhatsAppStore(admin: SupabaseClient): WhatsAppStor
         totalParticipants: row.total_participants,
         tshirtSize: row.tshirt_size,
         createdAt: row.created_at,
+      };
+    },
+
+    async lookupRegistrationStatus(
+      eventSlug: string,
+      phoneE164: string,
+    ): Promise<UnifiedRegistrationLookupResult> {
+      const { data, error } = await admin.rpc(
+        "lookup_whatsapp_registration_status",
+        {
+          p_event_slug: eventSlug,
+          p_phone_e164: phoneE164,
+        },
+      );
+
+      const row = firstRow<UnifiedLookupRow>(data);
+      if (error || !row) {
+        const diagnostics = extractSafeDbErrorDiagnostics(
+          "lookup_whatsapp_registration_status",
+          error,
+        );
+        console.error("Could not look up unified registration status", diagnostics);
+        throw new WhatsAppStoreError(
+          "Could not look up registration status",
+          diagnostics,
+        );
+      }
+
+      const registration =
+        row.lookup_status === "found_whatsapp" &&
+        row.registration_id &&
+        row.attendance_status &&
+        row.full_name &&
+        row.department &&
+        row.pass_out_year &&
+        row.phone_e164 &&
+        row.created_at &&
+        row.updated_at
+          ? {
+            source: "whatsapp" as const,
+            registrationId: row.registration_id,
+            registrationCode: row.registration_code,
+            userId: row.user_id,
+            alumniId: row.alumni_id,
+            registrantType: row.registrant_type,
+            fullName: row.full_name,
+            department: row.department,
+            passOutYear: row.pass_out_year,
+            phoneE164: row.phone_e164,
+            attendanceStatus: row.attendance_status,
+            familyMemberCount: row.family_member_count ?? 0,
+            totalParticipants: row.total_participants ?? 1,
+            tshirtSize: row.tshirt_size,
+            registrationStatus: row.registration_status,
+            rowVersion: row.row_version ?? 1,
+            createdAt: row.created_at,
+            updatedAt: row.updated_at,
+          }
+          : null;
+
+      return {
+        lookupStatus: row.lookup_status,
+        registration,
+        alumniMatchCount: row.alumni_match_count ?? 0,
+        candidateUserId: row.candidate_user_id,
+        candidatePassOutYear: row.candidate_pass_out_year,
+      };
+    },
+
+    async getVerifiedWebRegistration(
+      eventSlug: string,
+      phoneE164: string,
+      userId: string,
+    ): Promise<VerifiedWebRegistrationResult> {
+      const { data, error } = await admin.rpc(
+        "get_verified_web_registration_for_whatsapp",
+        {
+          p_event_slug: eventSlug,
+          p_phone_e164: phoneE164,
+          p_user_id: userId,
+        },
+      );
+
+      const row = firstRow<VerifiedWebRegistrationRow>(data);
+      if (error || !row) {
+        const diagnostics = extractSafeDbErrorDiagnostics(
+          "get_verified_web_registration_for_whatsapp",
+          error,
+        );
+        console.error(
+          "Could not load verified website registration",
+          diagnostics,
+        );
+        throw new WhatsAppStoreError(
+          "Could not load verified website registration",
+          diagnostics,
+        );
+      }
+
+      const registration =
+        row.found_status === "found_web" &&
+        row.registration_id &&
+        row.user_id &&
+        row.attendance_status &&
+        row.full_name &&
+        row.department &&
+        row.created_at &&
+        row.updated_at
+          ? {
+            source: "website" as const,
+            registrationId: row.registration_id,
+            registrationCode: null,
+            userId: row.user_id,
+            alumniId: row.alumni_id,
+            registrantType: "matched_alumni" as const,
+            fullName: row.full_name,
+            department: row.department,
+            passOutYear: row.pass_out_year ?? "",
+            phoneE164,
+            attendanceStatus: row.attendance_status,
+            familyMemberCount: row.family_member_count ?? 0,
+            totalParticipants: row.total_participants ?? 1,
+            tshirtSize: row.tshirt_size,
+            registrationStatus: "confirmed",
+            rowVersion: row.row_version ?? 1,
+            createdAt: row.created_at,
+            updatedAt: row.updated_at,
+          }
+          : null;
+
+      return {
+        foundStatus: row.found_status,
+        registration,
+      };
+    },
+
+    async updateEventRegistration(
+      input: UpdateEventRegistrationInput,
+    ): Promise<UpdateEventRegistrationResult> {
+      const { data, error } = await admin.rpc(
+        "update_event_registration_from_whatsapp",
+        {
+          p_event_slug: input.eventSlug,
+          p_conversation_id: input.conversationId,
+          p_phone_e164: input.phoneE164,
+          p_registration_source: input.registrationSource,
+          p_registration_id: input.registrationId,
+          p_verified_user_id: input.verifiedUserId,
+          p_expected_row_version: input.expectedRowVersion,
+          p_attendance_status: input.attendanceStatus,
+          p_family_member_count: input.familyMemberCount,
+          p_tshirt_size: input.tshirtSize,
+        },
+      );
+
+      const row = firstRow<UpdateRegistrationRow>(data);
+      if (error || !row) {
+        const diagnostics = extractSafeDbErrorDiagnostics(
+          "update_event_registration_from_whatsapp",
+          error,
+        );
+        console.error("Could not update event registration", diagnostics);
+        throw new WhatsAppStoreError(
+          "Could not update event registration",
+          diagnostics,
+        );
+      }
+
+      return {
+        outcome: row.outcome,
+        registrationSource: row.registration_source,
+        registrationId: row.registration_id,
+        registrationCode: row.registration_code,
+        alumniId: row.alumni_id,
+        fullName: row.full_name,
+        department: row.department,
+        passOutYear: row.pass_out_year,
+        attendanceStatus: row.attendance_status,
+        familyMemberCount: row.family_member_count,
+        totalParticipants: row.total_participants,
+        tshirtSize: row.tshirt_size,
+        rowVersion: row.row_version,
+        createdAt: row.created_at,
+        updatedAt: row.updated_at,
       };
     },
   };

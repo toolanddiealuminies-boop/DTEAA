@@ -31,6 +31,8 @@ export interface AlumniEventRegistration {
   total_participants: number;
   /** Null when not attending, or for responses saved before sizes were asked. */
   tshirt_size: TshirtSize | null;
+  /** Optimistic concurrency token incremented on every update. */
+  row_version?: number;
   created_at: string;
   updated_at: string;
 }
@@ -54,6 +56,8 @@ export interface WhatsAppEventRegistration {
   registration_status: 'confirmed' | 'cancelled';
   registration_code: string;
   preferred_language: 'en' | 'ta';
+  /** Optimistic concurrency token incremented on every update. */
+  row_version?: number;
   created_at: string;
   updated_at: string;
 }

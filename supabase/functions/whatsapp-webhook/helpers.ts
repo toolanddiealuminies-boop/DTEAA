@@ -13,7 +13,10 @@ const DELIVERY_STATUS_SET = new Set<string>(ALLOWED_DELIVERY_STATUSES);
 
 export const ALUMNI_MEET_2027_SLUG = "alumni-meet-2027";
 export const ALUMNI_MEET_2027_FLOW = "alumni_meet_2027";
+export const ALUMNI_MEET_2027_MANAGE_FLOW = "alumni_meet_2027_manage";
 export const DEFAULT_WHATSAPP_DEPARTMENT = "Tool and Die";
+
+export type RegistrationSource = "whatsapp" | "website";
 
 export const TSHIRT_SIZES = ["S", "M", "L", "XL", "XXL", "3XL"] as const;
 export type TshirtSize = (typeof TSHIRT_SIZES)[number];

@@ -416,3 +416,54 @@ Deno.test("Interactive messages migration enforces zero backslashes, SECURITY IN
     }
   }
 });
+
+Deno.test("Registration management migration enforces zero backslashes, SECURITY INVOKER, concurrency, and strict privileges", async () => {
+  const migrationUrl = new URL(
+    "../../migrations/20261229000000_whatsapp_registration_management.sql",
+    import.meta.url,
+  );
+  const sql = await Deno.readTextFile(migrationUrl);
+  if (sql.includes("\\")) {
+    throw new Error("Registration management migration must contain zero literal backslashes");
+  }
+  if (sql.includes("SECURITY DEFINER")) {
+    throw new Error("Registration management RPCs must use SECURITY INVOKER, not SECURITY DEFINER");
+  }
+  if (sql.includes("auth.role()")) {
+    throw new Error("Do not use deprecated auth.role()");
+  }
+  if (!sql.includes("SET search_path = public, pg_temp")) {
+    throw new Error("Missing explicit search_path on registration management functions");
+  }
+  for (const required of [
+    "row_version INTEGER NOT NULL DEFAULT 1",
+    "event_registrations_row_version_check",
+    "event_whatsapp_registrations_row_version_check",
+    "bump_event_registrations_row_version",
+    "touch_event_whatsapp_registrations_updated_at",
+    "event_whatsapp_registrations_cancelled_phone_idx",
+    "FOR UPDATE",
+    "'concurrency_conflict'::TEXT",
+    "'registration_cancelled'::TEXT",
+    "'event_closed'::TEXT",
+    "'unauthorized'::TEXT",
+    "'ambiguous_phone_match'::TEXT",
+    "'web_verification_required'::TEXT",
+  ]) {
+    if (!sql.includes(required)) {
+      throw new Error(`Registration management migration missing requirement: ${required}`);
+    }
+  }
+  for (const fn of [
+    "lookup_whatsapp_registration_status(TEXT, TEXT)",
+    "get_verified_web_registration_for_whatsapp(TEXT, TEXT, UUID)",
+    "update_event_registration_from_whatsapp(TEXT, UUID, TEXT, TEXT, UUID, UUID, INTEGER, TEXT, INTEGER, TEXT)",
+  ]) {
+    if (!sql.includes(`REVOKE ALL ON FUNCTION public.${fn} FROM PUBLIC, anon, authenticated;`)) {
+      throw new Error(`Missing REVOKE statement for ${fn}`);
+    }
+    if (!sql.includes(`GRANT EXECUTE ON FUNCTION public.${fn} TO service_role;`)) {
+      throw new Error(`Missing GRANT EXECUTE statement for ${fn}`);
+    }
+  }
+});

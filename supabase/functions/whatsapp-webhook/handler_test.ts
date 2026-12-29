@@ -21,6 +21,11 @@ import type {
   AlumniPhoneLookupResult,
   CreateWhatsAppRegistrationInput,
   CreateWhatsAppRegistrationResult,
+  UnifiedRegistrationLookupResult,
+  UnifiedRegistrationRecord,
+  UpdateEventRegistrationInput,
+  UpdateEventRegistrationResult,
+  VerifiedWebRegistrationResult,
   WhatsAppEventStatus,
   WhatsAppRegistrationSummary,
 } from "./registration_flow.ts";
@@ -212,12 +217,15 @@ type StoredWhatsAppReg = WhatsAppRegistrationSummary & {
   matchStatus: string;
   preferredLanguage: Locale;
   sourceInboundMessageId: string | null;
+  registrationStatus: "confirmed" | "cancelled";
+  rowVersion: number;
+  updatedAt: string;
 };
 
 // Synchronous JS state transitions faithfully mirror Postgres row-level locking
-// and UNIQUE constraints in 20261227010000 & 20261227030000 migrations.
+// and UNIQUE constraints in 20261227010000, 20261227030000 & 20261229000000 migrations.
 class InMemoryWhatsAppStore implements WhatsAppStore {
-  nowMs = Date.parse("2026-12-27T12:00:00.000Z");
+  nowMs = Date.now();
   conversations = new Map<string, ConvRecord>();
   messages = new Map<string, MsgRecord>();
   outbox = new Map<string, OutboxRecord>();
@@ -234,6 +242,7 @@ class InMemoryWhatsAppStore implements WhatsAppStore {
   };
   alumniProfiles: MockAlumniProfile[] = [];
   webRegisteredUserIds = new Set<string>();
+  webRegistrations = new Map<string, UnifiedRegistrationRecord>();
   whatsappRegistrations: StoredWhatsAppReg[] = [];
   private regCounter = 0;
 
@@ -802,7 +811,10 @@ class InMemoryWhatsAppStore implements WhatsAppStore {
     phoneE164: string,
   ): Promise<WhatsAppRegistrationSummary | null> {
     const found = this.whatsappRegistrations.find(
-      (r) => r.eventSlug === eventSlug && r.phoneE164 === phoneE164,
+      (r) =>
+        r.eventSlug === eventSlug &&
+        r.phoneE164 === phoneE164 &&
+        r.registrationStatus === "confirmed",
     );
     return found ? { ...found } : null;
   }
@@ -933,7 +945,10 @@ class InMemoryWhatsAppStore implements WhatsAppStore {
       tshirtSize: input.tshirtSize as TshirtSize,
       preferredLanguage: input.preferredLanguage,
       sourceInboundMessageId: input.sourceInboundMessageId,
+      registrationStatus: "confirmed",
+      rowVersion: 1,
       createdAt: new Date(this.nowMs).toISOString(),
+      updatedAt: new Date(this.nowMs).toISOString(),
     };
     this.whatsappRegistrations.push(reg);
 
@@ -949,6 +964,330 @@ class InMemoryWhatsAppStore implements WhatsAppStore {
       totalParticipants: reg.totalParticipants,
       tshirtSize: reg.tshirtSize,
       createdAt: reg.createdAt,
+    };
+  }
+
+  async lookupRegistrationStatus(
+    eventSlug: string,
+    phoneE164: string,
+  ): Promise<UnifiedRegistrationLookupResult> {
+    const wa = this.whatsappRegistrations.find(
+      (r) =>
+        r.eventSlug === eventSlug &&
+        r.phoneE164 === phoneE164 &&
+        r.registrationStatus === "confirmed",
+    );
+    if (wa) {
+      return {
+        lookupStatus: "found_whatsapp",
+        registration: {
+          source: "whatsapp",
+          registrationId: wa.id,
+          registrationCode: wa.registrationCode,
+          userId: wa.matchedUserId,
+          alumniId: wa.matchedAlumniId,
+          registrantType: wa.registrantType,
+          fullName: wa.fullName,
+          department: wa.department,
+          passOutYear: wa.passOutYear,
+          phoneE164: wa.phoneE164,
+          attendanceStatus: wa.attendanceStatus,
+          familyMemberCount: wa.familyMemberCount,
+          totalParticipants: wa.totalParticipants,
+          tshirtSize: wa.tshirtSize,
+          registrationStatus: wa.registrationStatus,
+          rowVersion: wa.rowVersion,
+          createdAt: wa.createdAt,
+          updatedAt: wa.updatedAt,
+        },
+        alumniMatchCount: 0,
+        candidateUserId: null,
+        candidatePassOutYear: null,
+      };
+    }
+
+    const matches = this.alumniProfiles.filter(
+      (p) =>
+        p.phoneE164 === phoneE164 &&
+        (p.status === "verified" || p.status === "pending"),
+    );
+    if (matches.length > 1) {
+      return {
+        lookupStatus: "ambiguous_phone_match",
+        registration: null,
+        alumniMatchCount: matches.length,
+        candidateUserId: null,
+        candidatePassOutYear: null,
+      };
+    }
+    if (matches.length === 1 && matches[0].passOutYear) {
+      return {
+        lookupStatus: "web_verification_required",
+        registration: null,
+        alumniMatchCount: 1,
+        candidateUserId: matches[0].userId,
+        candidatePassOutYear: matches[0].passOutYear,
+      };
+    }
+
+    const hasCancelled = this.whatsappRegistrations.some(
+      (r) =>
+        r.eventSlug === eventSlug &&
+        r.phoneE164 === phoneE164 &&
+        r.registrationStatus === "cancelled",
+    );
+    return {
+      lookupStatus: hasCancelled ? "cancelled_whatsapp" : "not_found",
+      registration: null,
+      alumniMatchCount: matches.length,
+      candidateUserId: null,
+      candidatePassOutYear: null,
+    };
+  }
+
+  async getVerifiedWebRegistration(
+    _eventSlug: string,
+    phoneE164: string,
+    userId: string,
+  ): Promise<VerifiedWebRegistrationResult> {
+    const matches = this.alumniProfiles.filter(
+      (p) =>
+        p.phoneE164 === phoneE164 &&
+        (p.status === "verified" || p.status === "pending"),
+    );
+    if (matches.length !== 1 || matches[0].userId !== userId) {
+      return { foundStatus: "unauthorized", registration: null };
+    }
+    const web = this.webRegistrations.get(userId);
+    if (!web) return { foundStatus: "not_found", registration: null };
+    if (web.registrationStatus === "not_attending") {
+      return { foundStatus: "web_not_attending", registration: null };
+    }
+    return { foundStatus: "found_web", registration: { ...web } };
+  }
+
+  async updateEventRegistration(
+    input: UpdateEventRegistrationInput,
+  ): Promise<UpdateEventRegistrationResult> {
+    if (!this.eventStatus.eventFound || !this.eventStatus.isOpen) {
+      return {
+        outcome: "event_closed",
+        registrationSource: input.registrationSource,
+        registrationId: null,
+        registrationCode: null,
+        alumniId: null,
+        fullName: null,
+        department: null,
+        passOutYear: null,
+        attendanceStatus: null,
+        familyMemberCount: null,
+        totalParticipants: null,
+        tshirtSize: null,
+        rowVersion: null,
+        createdAt: null,
+        updatedAt: null,
+      };
+    }
+
+    if (input.registrationSource === "whatsapp") {
+      const wa = this.whatsappRegistrations.find(
+        (r) =>
+          r.id === input.registrationId && r.eventSlug === input.eventSlug,
+      );
+      if (!wa) {
+        return {
+          outcome: "not_found",
+          registrationSource: "whatsapp",
+          registrationId: null,
+          registrationCode: null,
+          alumniId: null,
+          fullName: null,
+          department: null,
+          passOutYear: null,
+          attendanceStatus: null,
+          familyMemberCount: null,
+          totalParticipants: null,
+          tshirtSize: null,
+          rowVersion: null,
+          createdAt: null,
+          updatedAt: null,
+        };
+      }
+      if (wa.phoneE164 !== input.phoneE164) {
+        return {
+          outcome: "unauthorized",
+          registrationSource: "whatsapp",
+          registrationId: null,
+          registrationCode: null,
+          alumniId: null,
+          fullName: null,
+          department: null,
+          passOutYear: null,
+          attendanceStatus: null,
+          familyMemberCount: null,
+          totalParticipants: null,
+          tshirtSize: null,
+          rowVersion: null,
+          createdAt: null,
+          updatedAt: null,
+        };
+      }
+      if (wa.registrationStatus !== "confirmed") {
+        return {
+          outcome: "registration_cancelled",
+          registrationSource: "whatsapp",
+          registrationId: wa.id,
+          registrationCode: wa.registrationCode,
+          alumniId: wa.matchedAlumniId,
+          fullName: wa.fullName,
+          department: wa.department,
+          passOutYear: wa.passOutYear,
+          attendanceStatus: wa.attendanceStatus,
+          familyMemberCount: wa.familyMemberCount,
+          totalParticipants: wa.totalParticipants,
+          tshirtSize: wa.tshirtSize,
+          rowVersion: wa.rowVersion,
+          createdAt: wa.createdAt,
+          updatedAt: wa.updatedAt,
+        };
+      }
+      if (wa.rowVersion !== input.expectedRowVersion) {
+        return {
+          outcome: "concurrency_conflict",
+          registrationSource: "whatsapp",
+          registrationId: wa.id,
+          registrationCode: wa.registrationCode,
+          alumniId: wa.matchedAlumniId,
+          fullName: wa.fullName,
+          department: wa.department,
+          passOutYear: wa.passOutYear,
+          attendanceStatus: wa.attendanceStatus,
+          familyMemberCount: wa.familyMemberCount,
+          totalParticipants: wa.totalParticipants,
+          tshirtSize: wa.tshirtSize,
+          rowVersion: wa.rowVersion,
+          createdAt: wa.createdAt,
+          updatedAt: wa.updatedAt,
+        };
+      }
+      wa.attendanceStatus = input.attendanceStatus;
+      wa.familyMemberCount = input.familyMemberCount;
+      wa.totalParticipants = 1 + input.familyMemberCount;
+      wa.tshirtSize = input.tshirtSize;
+      wa.rowVersion += 1;
+      wa.updatedAt = new Date(this.nowMs).toISOString();
+      return {
+        outcome: "updated",
+        registrationSource: "whatsapp",
+        registrationId: wa.id,
+        registrationCode: wa.registrationCode,
+        alumniId: wa.matchedAlumniId,
+        fullName: wa.fullName,
+        department: wa.department,
+        passOutYear: wa.passOutYear,
+        attendanceStatus: wa.attendanceStatus,
+        familyMemberCount: wa.familyMemberCount,
+        totalParticipants: wa.totalParticipants,
+        tshirtSize: wa.tshirtSize,
+        rowVersion: wa.rowVersion,
+        createdAt: wa.createdAt,
+        updatedAt: wa.updatedAt,
+      };
+    }
+
+    const matches = this.alumniProfiles.filter(
+      (p) =>
+        p.phoneE164 === input.phoneE164 &&
+        (p.status === "verified" || p.status === "pending"),
+    );
+    if (
+      !input.verifiedUserId ||
+      matches.length !== 1 ||
+      matches[0].userId !== input.verifiedUserId
+    ) {
+      return {
+        outcome: "unauthorized",
+        registrationSource: "website",
+        registrationId: null,
+        registrationCode: null,
+        alumniId: null,
+        fullName: null,
+        department: null,
+        passOutYear: null,
+        attendanceStatus: null,
+        familyMemberCount: null,
+        totalParticipants: null,
+        tshirtSize: null,
+        rowVersion: null,
+        createdAt: null,
+        updatedAt: null,
+      };
+    }
+    const web = this.webRegistrations.get(input.verifiedUserId);
+    if (!web || web.registrationId !== input.registrationId) {
+      return {
+        outcome: web ? "unauthorized" : "not_found",
+        registrationSource: "website",
+        registrationId: null,
+        registrationCode: null,
+        alumniId: null,
+        fullName: null,
+        department: null,
+        passOutYear: null,
+        attendanceStatus: null,
+        familyMemberCount: null,
+        totalParticipants: null,
+        tshirtSize: null,
+        rowVersion: null,
+        createdAt: null,
+        updatedAt: null,
+      };
+    }
+    if (web.rowVersion !== input.expectedRowVersion) {
+      return {
+        outcome: "concurrency_conflict",
+        registrationSource: "website",
+        registrationId: web.registrationId,
+        registrationCode: null,
+        alumniId: web.alumniId,
+        fullName: web.fullName,
+        department: web.department,
+        passOutYear: web.passOutYear,
+        attendanceStatus: web.attendanceStatus,
+        familyMemberCount: web.familyMemberCount,
+        totalParticipants: web.totalParticipants,
+        tshirtSize: web.tshirtSize,
+        rowVersion: web.rowVersion,
+        createdAt: web.createdAt,
+        updatedAt: web.updatedAt,
+      };
+    }
+    const updated: UnifiedRegistrationRecord = {
+      ...web,
+      attendanceStatus: input.attendanceStatus,
+      familyMemberCount: input.familyMemberCount,
+      totalParticipants: 1 + input.familyMemberCount,
+      tshirtSize: input.tshirtSize,
+      rowVersion: web.rowVersion + 1,
+      updatedAt: new Date(this.nowMs).toISOString(),
+    };
+    this.webRegistrations.set(input.verifiedUserId, updated);
+    return {
+      outcome: "updated",
+      registrationSource: "website",
+      registrationId: updated.registrationId,
+      registrationCode: null,
+      alumniId: updated.alumniId,
+      fullName: updated.fullName,
+      department: updated.department,
+      passOutYear: updated.passOutYear,
+      attendanceStatus: updated.attendanceStatus,
+      familyMemberCount: updated.familyMemberCount,
+      totalParticipants: updated.totalParticipants,
+      tshirtSize: updated.tshirtSize,
+      rowVersion: updated.rowVersion,
+      createdAt: updated.createdAt,
+      updatedAt: updated.updatedAt,
     };
   }
 }
@@ -2701,5 +3040,261 @@ Deno.test("webhook e2e: marketing template Quick Reply (type=button) starts EN/T
     convTa?.currentStep === "am27_collect_name" &&
       !("fullName" in (convTa?.flowData ?? {})),
     "Tamil Quick Reply must clear old draft and restart cleanly",
+  );
+});
+
+Deno.test("createSupabaseWhatsAppStore maps registration management RPCs safely", async () => {
+  const rpcCalls: Array<{ fn: string; params: Record<string, unknown> }> = [];
+  const fakeAdmin = {
+    rpc(fnName: string, params: Record<string, unknown>) {
+      rpcCalls.push({ fn: fnName, params });
+      if (fnName === "lookup_whatsapp_registration_status") {
+        return Promise.resolve({
+          data: [{
+            lookup_status: "found_whatsapp",
+            registration_source: "whatsapp",
+            registration_id: "wa-1",
+            registration_code: "AM27-WA-MAP01",
+            user_id: null,
+            alumni_id: null,
+            registrant_type: "non_alumni",
+            full_name: "Adapter User",
+            department: "Tool and Die",
+            pass_out_year: "2016",
+            phone_e164: "+919876591000",
+            attendance_status: "attending_with_family",
+            family_member_count: 2,
+            total_participants: 3,
+            tshirt_size: "L",
+            registration_status: "confirmed",
+            row_version: 2,
+            created_at: "2026-12-27T10:00:00Z",
+            updated_at: "2026-12-28T10:00:00Z",
+            alumni_match_count: 0,
+            candidate_user_id: null,
+            candidate_pass_out_year: null,
+          }],
+          error: null,
+        });
+      }
+      if (fnName === "get_verified_web_registration_for_whatsapp") {
+        return Promise.resolve({
+          data: [{
+            found_status: "found_web",
+            registration_id: "web-1",
+            user_id: "u-1",
+            alumni_id: "DTEAA-2016-001",
+            full_name: "Web Adapter User",
+            department: "Tool and Die",
+            pass_out_year: "2016",
+            attendance_status: "attending_without_family",
+            family_member_count: 0,
+            total_participants: 1,
+            tshirt_size: "M",
+            row_version: 4,
+            created_at: "2026-12-16T08:00:00Z",
+            updated_at: "2026-12-16T09:00:00Z",
+          }],
+          error: null,
+        });
+      }
+      if (fnName === "update_event_registration_from_whatsapp") {
+        return Promise.resolve({
+          data: [{
+            outcome: "updated",
+            registration_source: "website",
+            registration_id: "web-1",
+            registration_code: null,
+            alumni_id: "DTEAA-2016-001",
+            full_name: "Web Adapter User",
+            department: "Tool and Die",
+            pass_out_year: "2016",
+            attendance_status: "attending_with_family",
+            family_member_count: 2,
+            total_participants: 3,
+            tshirt_size: "XL",
+            row_version: 5,
+            created_at: "2026-12-16T08:00:00Z",
+            updated_at: "2026-12-29T02:00:00Z",
+          }],
+          error: null,
+        });
+      }
+      return Promise.resolve({ data: null, error: { code: "unexpected", message: fnName } });
+    },
+  } as unknown as SupabaseClient;
+
+  const store = createSupabaseWhatsAppStore(fakeAdmin);
+  const lookup = await store.lookupRegistrationStatus("alumni-meet-2027", "+919876591000");
+  assert(
+    lookup.lookupStatus === "found_whatsapp" &&
+      lookup.registration?.registrationCode === "AM27-WA-MAP01" &&
+      lookup.registration?.rowVersion === 2,
+    "Unified lookup mapping mismatch",
+  );
+  const web = await store.getVerifiedWebRegistration("alumni-meet-2027", "+919876591000", "u-1");
+  assert(
+    web.foundStatus === "found_web" &&
+      web.registration?.source === "website" &&
+      web.registration?.rowVersion === 4,
+    "Verified web lookup mapping mismatch",
+  );
+  const updated = await store.updateEventRegistration({
+    eventSlug: "alumni-meet-2027",
+    conversationId: "c-1",
+    phoneE164: "+919876591000",
+    registrationSource: "website",
+    registrationId: "web-1",
+    verifiedUserId: "u-1",
+    expectedRowVersion: 4,
+    attendanceStatus: "attending_with_family",
+    familyMemberCount: 2,
+    tshirtSize: "XL",
+  });
+  assert(
+    updated.outcome === "updated" &&
+      updated.rowVersion === 5 &&
+      updated.totalParticipants === 3 &&
+      rpcCalls.length === 3,
+    "Update RPC mapping mismatch",
+  );
+});
+
+Deno.test("webhook e2e: website registration lookup, edit, concurrent conflict, and zero duplicates", async () => {
+  const store = new InMemoryWhatsAppStore();
+  const phone = "919876599001";
+  store.alumniProfiles.push({
+    userId: "u-e2e-web",
+    alumniId: "DTEAA-2015-0101",
+    fullName: "Meena Devi",
+    department: "Tool and Die",
+    passOutYear: "2015",
+    phoneE164: `+${phone}`,
+    status: "verified",
+  });
+  store.webRegisteredUserIds.add("u-e2e-web");
+  store.webRegistrations.set("u-e2e-web", {
+    source: "website",
+    registrationId: "web-e2e-1",
+    registrationCode: null,
+    userId: "u-e2e-web",
+    alumniId: "DTEAA-2015-0101",
+    registrantType: "matched_alumni",
+    fullName: "Meena Devi",
+    department: "Tool and Die",
+    passOutYear: "2015",
+    phoneE164: `+${phone}`,
+    attendanceStatus: "attending_without_family",
+    familyMemberCount: 0,
+    totalParticipants: 1,
+    tshirtSize: "S",
+    registrationStatus: "confirmed",
+    rowVersion: 1,
+    createdAt: "2026-12-16T08:00:00.000Z",
+    updatedAt: "2026-12-16T08:00:00.000Z",
+  });
+
+  const sender = new RecordingSender();
+  const { handler } = makeHarness({ store, sender });
+
+  const sendMsg = async (msg: Record<string, unknown>) => {
+    const res = await handler(await signedPost(makeMessagePayload(msg)));
+    assert(res.status === 200, `Expected 200 for ${String(msg.id)}`);
+    return sender.sent[sender.sent.length - 1];
+  };
+
+  await sendMsg({ id: "e2e.1", from: phone, type: "text", text: { body: "Hi" } });
+  await sendMsg({
+    id: "e2e.2",
+    from: phone,
+    type: "interactive",
+    interactive: { type: "button_reply", button_reply: { id: INTERACTIVE_IDS.LANG_EN, title: "English" } },
+  });
+  const challenge = await sendMsg({
+    id: "e2e.3",
+    from: phone,
+    type: "interactive",
+    interactive: { type: "button_reply", button_reply: { id: INTERACTIVE_IDS.EVENT_STATUS, title: "View My Registration" } },
+  });
+  assert(!challenge.body.includes("Meena"), "No PII before year verification");
+
+  const menu = await sendMsg({ id: "e2e.4", from: phone, type: "text", text: { body: "2015" } });
+  assert(menu.body.includes("Website") && menu.body.includes("Meena Devi"), "Expected Website registration menu");
+
+  await sendMsg({
+    id: "e2e.5",
+    from: phone,
+    type: "interactive",
+    interactive: { type: "button_reply", button_reply: { id: INTERACTIVE_IDS.EDIT_REGISTRATION, title: "Edit Registration" } },
+  });
+  await sendMsg({
+    id: "e2e.6",
+    from: phone,
+    type: "interactive",
+    interactive: { type: "list_reply", list_reply: { id: INTERACTIVE_IDS.EDIT_FIELD_ATTENDANCE, title: "Attendance Status" } },
+  });
+  await sendMsg({
+    id: "e2e.7",
+    from: phone,
+    type: "interactive",
+    interactive: { type: "button_reply", button_reply: { id: INTERACTIVE_IDS.ATTEND_FAMILY, title: "Attend With Family" } },
+  });
+  const summary = await sendMsg({ id: "e2e.8", from: phone, type: "text", text: { body: "2" } });
+  assert(summary.body.includes("Total Attendees: 3"), "Expected summary with 3 total attendees");
+
+  const saved = await sendMsg({
+    id: "e2e.9",
+    from: phone,
+    type: "interactive",
+    interactive: { type: "button_reply", button_reply: { id: INTERACTIVE_IDS.CONFIRM_EDIT, title: "Confirm & Save" } },
+  });
+  assert(
+    saved.body.includes("updated") &&
+      store.webRegistrations.get("u-e2e-web")?.familyMemberCount === 2 &&
+      store.webRegistrations.get("u-e2e-web")?.rowVersion === 2 &&
+      store.whatsappRegistrations.length === 0,
+    "Website edit must update web table only without creating WhatsApp duplicate",
+  );
+
+  // Start second edit and simulate concurrent website change -> must conflict safely
+  await sendMsg({
+    id: "e2e.10",
+    from: phone,
+    type: "interactive",
+    interactive: { type: "button_reply", button_reply: { id: INTERACTIVE_IDS.EVENT_STATUS, title: "View My Registration" } },
+  });
+  await sendMsg({ id: "e2e.11", from: phone, type: "text", text: { body: "2015" } });
+  await sendMsg({
+    id: "e2e.12",
+    from: phone,
+    type: "interactive",
+    interactive: { type: "button_reply", button_reply: { id: INTERACTIVE_IDS.EDIT_REGISTRATION, title: "Edit Registration" } },
+  });
+  await sendMsg({
+    id: "e2e.13",
+    from: phone,
+    type: "interactive",
+    interactive: { type: "list_reply", list_reply: { id: INTERACTIVE_IDS.EDIT_FIELD_TSHIRT, title: "T-Shirt Size" } },
+  });
+  await sendMsg({
+    id: "e2e.14",
+    from: phone,
+    type: "interactive",
+    interactive: { type: "list_reply", list_reply: { id: INTERACTIVE_IDS.TSHIRT_3XL, title: "3XL" } },
+  });
+
+  const cur = store.webRegistrations.get("u-e2e-web")!;
+  store.webRegistrations.set("u-e2e-web", { ...cur, tshirtSize: "XL", rowVersion: 3 });
+
+  const conflict = await sendMsg({
+    id: "e2e.15",
+    from: phone,
+    type: "interactive",
+    interactive: { type: "button_reply", button_reply: { id: INTERACTIVE_IDS.CONFIRM_EDIT, title: "Confirm & Save" } },
+  });
+  assert(
+    conflict.body.includes("updated elsewhere") &&
+      store.webRegistrations.get("u-e2e-web")?.tshirtSize === "XL",
+    "Expected safe conflict handling preserving concurrent website edit",
   );
 });

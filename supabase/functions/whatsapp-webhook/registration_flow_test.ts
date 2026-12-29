@@ -1,7 +1,9 @@
 import {
   ALUMNI_MEET_2027_FLOW,
+  ALUMNI_MEET_2027_MANAGE_FLOW,
   unsupportedMessageReply,
   type Locale,
+  type TshirtSize,
 } from "./helpers.ts";
 import {
   INTERACTIVE_IDS,
@@ -17,6 +19,11 @@ import {
   type CreateWhatsAppRegistrationResult,
   type FlowClaimContext,
   type RegistrationDataGateway,
+  type UnifiedRegistrationLookupResult,
+  type UnifiedRegistrationRecord,
+  type UpdateEventRegistrationInput,
+  type UpdateEventRegistrationResult,
+  type VerifiedWebRegistrationResult,
   type WhatsAppEventStatus,
   type WhatsAppRegistrationSummary,
 } from "./registration_flow.ts";
@@ -47,6 +54,13 @@ class MockGateway implements RegistrationDataGateway {
     isOpen: true,
   };
   existingByPhone = new Map<string, WhatsAppRegistrationSummary>();
+  waRowVersionById = new Map<string, number>();
+  waCancelledPhones = new Set<string>();
+  webRegistrationsByUserId = new Map<string, UnifiedRegistrationRecord>();
+  alumniByPhone = new Map<
+    string,
+    Array<{ userId: string; passOutYear: string; fullName: string; alumniId: string; department: string }>
+  >();
   alumniLookup: AlumniPhoneLookupResult = {
     matchCount: 0,
     matchedUserId: null,
@@ -57,7 +71,9 @@ class MockGateway implements RegistrationDataGateway {
     hasWebRegistration: false,
   };
   createdInputs: CreateWhatsAppRegistrationInput[] = [];
+  updatedInputs: UpdateEventRegistrationInput[] = [];
   createResultOverride?: CreateWhatsAppRegistrationResult;
+  updateResultOverride?: UpdateEventRegistrationResult;
 
   async getEventStatus(_eventSlug: string): Promise<WhatsAppEventStatus> {
     return this.eventStatus;
@@ -127,6 +143,343 @@ class MockGateway implements RegistrationDataGateway {
       totalParticipants: summary.totalParticipants,
       tshirtSize: summary.tshirtSize,
       createdAt: summary.createdAt,
+    };
+  }
+
+  async lookupRegistrationStatus(
+    _eventSlug: string,
+    phoneE164: string,
+  ): Promise<UnifiedRegistrationLookupResult> {
+    const wa = this.existingByPhone.get(phoneE164);
+    if (wa) {
+      return {
+        lookupStatus: "found_whatsapp",
+        registration: {
+          source: "whatsapp",
+          registrationId: wa.id,
+          registrationCode: wa.registrationCode,
+          userId: null,
+          alumniId: wa.matchedAlumniId,
+          registrantType: wa.registrantType,
+          fullName: wa.fullName,
+          department: wa.department,
+          passOutYear: wa.passOutYear,
+          phoneE164: wa.phoneE164,
+          attendanceStatus: wa.attendanceStatus,
+          familyMemberCount: wa.familyMemberCount,
+          totalParticipants: wa.totalParticipants,
+          tshirtSize: wa.tshirtSize,
+          registrationStatus: "confirmed",
+          rowVersion: this.waRowVersionById.get(wa.id) ?? 1,
+          createdAt: wa.createdAt,
+          updatedAt: wa.createdAt,
+        },
+        alumniMatchCount: 0,
+        candidateUserId: null,
+        candidatePassOutYear: null,
+      };
+    }
+
+    const matches = this.alumniByPhone.get(phoneE164) ?? [];
+    if (matches.length > 1) {
+      return {
+        lookupStatus: "ambiguous_phone_match",
+        registration: null,
+        alumniMatchCount: matches.length,
+        candidateUserId: null,
+        candidatePassOutYear: null,
+      };
+    }
+    if (matches.length === 1) {
+      return {
+        lookupStatus: "web_verification_required",
+        registration: null,
+        alumniMatchCount: 1,
+        candidateUserId: matches[0].userId,
+        candidatePassOutYear: matches[0].passOutYear,
+      };
+    }
+
+    if (this.waCancelledPhones.has(phoneE164)) {
+      return {
+        lookupStatus: "cancelled_whatsapp",
+        registration: null,
+        alumniMatchCount: 0,
+        candidateUserId: null,
+        candidatePassOutYear: null,
+      };
+    }
+
+    return {
+      lookupStatus: "not_found",
+      registration: null,
+      alumniMatchCount: 0,
+      candidateUserId: null,
+      candidatePassOutYear: null,
+    };
+  }
+
+  async getVerifiedWebRegistration(
+    _eventSlug: string,
+    phoneE164: string,
+    userId: string,
+  ): Promise<VerifiedWebRegistrationResult> {
+    const matches = this.alumniByPhone.get(phoneE164) ?? [];
+    if (matches.length !== 1 || matches[0].userId !== userId) {
+      return { foundStatus: "unauthorized", registration: null };
+    }
+    const web = this.webRegistrationsByUserId.get(userId);
+    if (!web) return { foundStatus: "not_found", registration: null };
+    if (web.registrationStatus === "not_attending") {
+      return { foundStatus: "web_not_attending", registration: null };
+    }
+    return { foundStatus: "found_web", registration: { ...web } };
+  }
+
+  async updateEventRegistration(
+    input: UpdateEventRegistrationInput,
+  ): Promise<UpdateEventRegistrationResult> {
+    this.updatedInputs.push(input);
+    if (this.updateResultOverride) return this.updateResultOverride;
+
+    if (!this.eventStatus.eventFound || !this.eventStatus.isOpen) {
+      return {
+        outcome: "event_closed",
+        registrationSource: input.registrationSource,
+        registrationId: null,
+        registrationCode: null,
+        alumniId: null,
+        fullName: null,
+        department: null,
+        passOutYear: null,
+        attendanceStatus: null,
+        familyMemberCount: null,
+        totalParticipants: null,
+        tshirtSize: null,
+        rowVersion: null,
+        createdAt: null,
+        updatedAt: null,
+      };
+    }
+
+    if (input.registrationSource === "whatsapp") {
+      const wa = this.existingByPhone.get(input.phoneE164);
+      if (!wa) {
+        return {
+          outcome: this.waCancelledPhones.has(input.phoneE164)
+            ? "registration_cancelled"
+            : "not_found",
+          registrationSource: "whatsapp",
+          registrationId: null,
+          registrationCode: null,
+          alumniId: null,
+          fullName: null,
+          department: null,
+          passOutYear: null,
+          attendanceStatus: null,
+          familyMemberCount: null,
+          totalParticipants: null,
+          tshirtSize: null,
+          rowVersion: null,
+          createdAt: null,
+          updatedAt: null,
+        };
+      }
+      if (wa.id !== input.registrationId) {
+        return {
+          outcome: "unauthorized",
+          registrationSource: "whatsapp",
+          registrationId: null,
+          registrationCode: null,
+          alumniId: null,
+          fullName: null,
+          department: null,
+          passOutYear: null,
+          attendanceStatus: null,
+          familyMemberCount: null,
+          totalParticipants: null,
+          tshirtSize: null,
+          rowVersion: null,
+          createdAt: null,
+          updatedAt: null,
+        };
+      }
+      const curVer = this.waRowVersionById.get(wa.id) ?? 1;
+      if (curVer !== input.expectedRowVersion) {
+        return {
+          outcome: "concurrency_conflict",
+          registrationSource: "whatsapp",
+          registrationId: wa.id,
+          registrationCode: wa.registrationCode,
+          alumniId: wa.matchedAlumniId,
+          fullName: wa.fullName,
+          department: wa.department,
+          passOutYear: wa.passOutYear,
+          attendanceStatus: wa.attendanceStatus,
+          familyMemberCount: wa.familyMemberCount,
+          totalParticipants: wa.totalParticipants,
+          tshirtSize: wa.tshirtSize,
+          rowVersion: curVer,
+          createdAt: wa.createdAt,
+          updatedAt: "2026-12-29T01:00:00.000Z",
+        };
+      }
+      const updated: WhatsAppRegistrationSummary = {
+        ...wa,
+        attendanceStatus: input.attendanceStatus,
+        familyMemberCount: input.familyMemberCount,
+        totalParticipants: 1 + input.familyMemberCount,
+        tshirtSize: input.tshirtSize,
+      };
+      this.existingByPhone.set(input.phoneE164, updated);
+      const nextVer = curVer + 1;
+      this.waRowVersionById.set(wa.id, nextVer);
+      return {
+        outcome: "updated",
+        registrationSource: "whatsapp",
+        registrationId: updated.id,
+        registrationCode: updated.registrationCode,
+        alumniId: updated.matchedAlumniId,
+        fullName: updated.fullName,
+        department: updated.department,
+        passOutYear: updated.passOutYear,
+        attendanceStatus: updated.attendanceStatus,
+        familyMemberCount: updated.familyMemberCount,
+        totalParticipants: updated.totalParticipants,
+        tshirtSize: updated.tshirtSize,
+        rowVersion: nextVer,
+        createdAt: updated.createdAt,
+        updatedAt: "2026-12-29T02:00:00.000Z",
+      };
+    }
+
+    const matches = this.alumniByPhone.get(input.phoneE164) ?? [];
+    if (
+      !input.verifiedUserId ||
+      matches.length !== 1 ||
+      matches[0].userId !== input.verifiedUserId
+    ) {
+      return {
+        outcome: "unauthorized",
+        registrationSource: "website",
+        registrationId: null,
+        registrationCode: null,
+        alumniId: null,
+        fullName: null,
+        department: null,
+        passOutYear: null,
+        attendanceStatus: null,
+        familyMemberCount: null,
+        totalParticipants: null,
+        tshirtSize: null,
+        rowVersion: null,
+        createdAt: null,
+        updatedAt: null,
+      };
+    }
+    const web = this.webRegistrationsByUserId.get(input.verifiedUserId);
+    if (!web) {
+      return {
+        outcome: "not_found",
+        registrationSource: "website",
+        registrationId: null,
+        registrationCode: null,
+        alumniId: null,
+        fullName: null,
+        department: null,
+        passOutYear: null,
+        attendanceStatus: null,
+        familyMemberCount: null,
+        totalParticipants: null,
+        tshirtSize: null,
+        rowVersion: null,
+        createdAt: null,
+        updatedAt: null,
+      };
+    }
+    if (web.registrationId !== input.registrationId) {
+      return {
+        outcome: "unauthorized",
+        registrationSource: "website",
+        registrationId: null,
+        registrationCode: null,
+        alumniId: null,
+        fullName: null,
+        department: null,
+        passOutYear: null,
+        attendanceStatus: null,
+        familyMemberCount: null,
+        totalParticipants: null,
+        tshirtSize: null,
+        rowVersion: null,
+        createdAt: null,
+        updatedAt: null,
+      };
+    }
+    if (web.registrationStatus === "not_attending") {
+      return {
+        outcome: "registration_cancelled",
+        registrationSource: "website",
+        registrationId: web.registrationId,
+        registrationCode: null,
+        alumniId: web.alumniId,
+        fullName: web.fullName,
+        department: web.department,
+        passOutYear: web.passOutYear,
+        attendanceStatus: web.attendanceStatus,
+        familyMemberCount: web.familyMemberCount,
+        totalParticipants: web.totalParticipants,
+        tshirtSize: web.tshirtSize,
+        rowVersion: web.rowVersion,
+        createdAt: web.createdAt,
+        updatedAt: web.updatedAt,
+      };
+    }
+    if (web.rowVersion !== input.expectedRowVersion) {
+      return {
+        outcome: "concurrency_conflict",
+        registrationSource: "website",
+        registrationId: web.registrationId,
+        registrationCode: null,
+        alumniId: web.alumniId,
+        fullName: web.fullName,
+        department: web.department,
+        passOutYear: web.passOutYear,
+        attendanceStatus: web.attendanceStatus,
+        familyMemberCount: web.familyMemberCount,
+        totalParticipants: web.totalParticipants,
+        tshirtSize: web.tshirtSize,
+        rowVersion: web.rowVersion,
+        createdAt: web.createdAt,
+        updatedAt: web.updatedAt,
+      };
+    }
+    const updatedWeb: UnifiedRegistrationRecord = {
+      ...web,
+      attendanceStatus: input.attendanceStatus,
+      familyMemberCount: input.familyMemberCount,
+      totalParticipants: 1 + input.familyMemberCount,
+      tshirtSize: input.tshirtSize as TshirtSize,
+      rowVersion: web.rowVersion + 1,
+      updatedAt: "2026-12-29T02:00:00.000Z",
+    };
+    this.webRegistrationsByUserId.set(input.verifiedUserId, updatedWeb);
+    return {
+      outcome: "updated",
+      registrationSource: "website",
+      registrationId: updatedWeb.registrationId,
+      registrationCode: null,
+      alumniId: updatedWeb.alumniId,
+      fullName: updatedWeb.fullName,
+      department: updatedWeb.department,
+      passOutYear: updatedWeb.passOutYear,
+      attendanceStatus: updatedWeb.attendanceStatus,
+      familyMemberCount: updatedWeb.familyMemberCount,
+      totalParticipants: updatedWeb.totalParticipants,
+      tshirtSize: updatedWeb.tshirtSize,
+      rowVersion: updatedWeb.rowVersion,
+      createdAt: updatedWeb.createdAt,
+      updatedAt: updatedWeb.updatedAt,
     };
   }
 }
@@ -1740,4 +2093,533 @@ Deno.test("template Quick Reply: unrecognized, spoofed, numeric, and malformed b
       "Text-only fallback must start registration when payload is absent/null",
     );
   }
+});
+
+// ---------------------------------------------------------------------------
+// Unified lookup & source-aware editing tests (Scenarios 1–18)
+// ---------------------------------------------------------------------------
+
+Deno.test("unified lookup finds website registration after year verification, displays details, and edits safely", async () => {
+  const gw = new MockGateway();
+  const phone = "+919876590001";
+  gw.alumniByPhone.set(phone, [{
+    userId: "u-web-edit",
+    alumniId: "DTEAA-2012-0042",
+    fullName: "Priya Sundaram",
+    department: "Tool and Die",
+    passOutYear: "2012",
+  }]);
+  gw.webRegistrationsByUserId.set("u-web-edit", {
+    source: "website",
+    registrationId: "web-reg-1",
+    registrationCode: null,
+    userId: "u-web-edit",
+    alumniId: "DTEAA-2012-0042",
+    registrantType: "matched_alumni",
+    fullName: "Priya Sundaram",
+    department: "Tool and Die",
+    passOutYear: "2012",
+    phoneE164: phone,
+    attendanceStatus: "attending_without_family",
+    familyMemberCount: 0,
+    totalParticipants: 1,
+    tshirtSize: "M",
+    registrationStatus: "confirmed",
+    rowVersion: 3,
+    createdAt: "2026-12-16T08:00:00.000Z",
+    updatedAt: "2026-12-16T08:00:00.000Z",
+  });
+
+  const d = new ConversationDriver("en", gw, phone);
+  // Step 1: Select View My Registration -> must challenge year before leaking PII or web source
+  const challenge = await d.sendButton(INTERACTIVE_IDS.EVENT_STATUS);
+  assert(
+    d.claim.currentFlow === ALUMNI_MEET_2027_MANAGE_FLOW &&
+      d.claim.currentStep === "am27_manage_verify_alumni",
+    "Expected manage verify step",
+  );
+  assert(
+    !challenge.body.includes("Priya") &&
+      !challenge.body.includes("DTEAA-2012-0042") &&
+      !challenge.body.includes("Website"),
+    "Must not reveal profile or web registration before year verification",
+  );
+
+  // Step 2: Verify year -> shows manage menu with Website source
+  await d.send("2012");
+  const manageMenu = expectInteractive(d.lastOutbound, "Expected manage menu");
+  assert(
+    manageMenu.body.includes("Website") && manageMenu.body.includes("DTEAA-2012-0042"),
+    "Expected Website source and Alumni ID in manage menu",
+  );
+  assert(
+    d.claim.currentStep === "am27_manage_menu",
+    "Expected am27_manage_menu step",
+  );
+
+  // Step 3: View Details
+  const details = await d.sendButton(INTERACTIVE_IDS.VIEW_REG_DETAILS);
+  assert(
+    details.body.includes("Registration Source: Website") &&
+      details.body.includes("Priya Sundaram") &&
+      details.body.includes("Attendance: Individual") &&
+      details.body.includes("T-shirt Size: M"),
+    "Website details mismatch",
+  );
+
+  // Step 4: Edit Registration -> individual to family (3 members)
+  await d.sendButton(INTERACTIVE_IDS.EDIT_REGISTRATION);
+  assert(d.claim.currentStep === "am27_edit_select_field", "Expected field select step");
+  await d.sendList(INTERACTIVE_IDS.EDIT_FIELD_ATTENDANCE);
+  await d.sendButton(INTERACTIVE_IDS.ATTEND_FAMILY);
+  const confirmOut = await d.send("3");
+  assert(
+    d.claim.currentStep === "am27_edit_confirm" &&
+      confirmOut.includes("Current Values:") &&
+      confirmOut.includes("Attendance: Individual") &&
+      confirmOut.includes("Proposed New Values:") &&
+      confirmOut.includes("Attendance: With family") &&
+      confirmOut.includes("Family Members: 3") &&
+      confirmOut.includes("Total Attendees: 4"),
+    "Expected summary comparing old and new values",
+  );
+  assert(gw.updatedInputs.length === 0, "Must not save before explicit confirmation");
+
+  // Step 5: Confirm & Save -> updates website record ONLY, preserves immutable fields
+  const savedOut = await d.sendButton(INTERACTIVE_IDS.CONFIRM_EDIT);
+  assert(
+    savedOut.body.includes("updated") &&
+      savedOut.body.includes("Website") &&
+      savedOut.body.includes("Total Attendees: 4"),
+    "Expected confirmation with updated details",
+  );
+  assert(gw.createdInputs.length === 0, "Must not create duplicate registration");
+  assert(gw.updatedInputs.length === 1, "Expected 1 update call");
+  assert(gw.updatedInputs[0].registrationSource === "website", "Must update website source");
+  assert(gw.updatedInputs[0].expectedRowVersion === 3, "Must send optimistic rowVersion");
+  const updatedWeb = gw.webRegistrationsByUserId.get("u-web-edit")!;
+  assert(
+    updatedWeb.registrationId === "web-reg-1" &&
+      updatedWeb.userId === "u-web-edit" &&
+      updatedWeb.alumniId === "DTEAA-2012-0042" &&
+      updatedWeb.createdAt === "2026-12-16T08:00:00.000Z" &&
+      updatedWeb.attendanceStatus === "attending_with_family" &&
+      updatedWeb.familyMemberCount === 3 &&
+      updatedWeb.totalParticipants === 4 &&
+      updatedWeb.rowVersion === 4,
+    "Website record immutable fields or updated values mismatch",
+  );
+});
+
+Deno.test("WhatsApp registration view, family->individual edit, T-shirt validation, cancel, restart, and save", async () => {
+  const gw = new MockGateway();
+  const phone = "+919876590002";
+  gw.existingByPhone.set(phone, {
+    id: "wa-reg-1",
+    registrationCode: "AM27-WA-EDIT01",
+    registrantType: "non_alumni",
+    matchedAlumniId: null,
+    fullName: "Karthik Raja",
+    department: "Tool and Die",
+    passOutYear: "2015",
+    phoneE164: phone,
+    attendanceStatus: "attending_with_family",
+    familyMemberCount: 2,
+    totalParticipants: 3,
+    tshirtSize: "L",
+    createdAt: "2026-12-27T09:00:00.000Z",
+  });
+  gw.waRowVersionById.set("wa-reg-1", 1);
+
+  const d = new ConversationDriver("en", gw, phone);
+  const menu = await d.sendButton(INTERACTIVE_IDS.EVENT_STATUS);
+  assert(
+    menu.body.includes("WhatsApp") && menu.body.includes("AM27-WA-EDIT01"),
+    "Expected WA registration menu",
+  );
+
+  const details = await d.sendButton(INTERACTIVE_IDS.VIEW_REG_DETAILS);
+  assert(
+    details.body.includes("Registration Source: WhatsApp") &&
+      details.body.includes("Accompanying Family Members: 2") &&
+      details.body.includes("Total Attendees: 3"),
+    "Expected WA details",
+  );
+
+  // Cancel editing at confirmation step -> zero writes
+  await d.sendButton(INTERACTIVE_IDS.EDIT_REGISTRATION);
+  await d.sendList(INTERACTIVE_IDS.EDIT_FIELD_ATTENDANCE);
+  await d.sendButton(INTERACTIVE_IDS.ATTEND_INDIVIDUAL);
+  const cancelOut = await d.sendButton(INTERACTIVE_IDS.CANCEL_EDIT);
+  assert(
+    cancelOut.body.includes("Editing cancelled") &&
+      gw.updatedInputs.length === 0 &&
+      d.claim.currentFlow === null,
+    "Cancel editing must not save changes",
+  );
+
+  // Validate family count rejections including "0" (must not escape to main menu)
+  await d.sendButton(INTERACTIVE_IDS.EVENT_STATUS);
+  await d.sendButton(INTERACTIVE_IDS.EDIT_REGISTRATION);
+  await d.sendList(INTERACTIVE_IDS.EDIT_FIELD_FAMILY);
+  for (const badCount of ["0", "-1", "21", "2.5", "abc"]) {
+    const err = await d.send(badCount);
+    assert(
+      err.includes("1 to 20") && d.claim.currentStep === "am27_edit_family_count",
+      `Expected validation error for family count "${badCount}"`,
+    );
+  }
+  await d.send("1");
+  assert(d.claim.currentStep === "am27_edit_confirm", "Expected confirm step for count 1");
+
+  // Restart editing -> test T-shirt validation and change family -> individual + T-shirt XL
+  await d.sendButton(INTERACTIVE_IDS.RESTART_EDIT);
+  assert(d.claim.currentStep === "am27_edit_select_field", "Restart must return to field select");
+  await d.sendList(INTERACTIVE_IDS.EDIT_FIELD_TSHIRT);
+  const badSizeText = await d.send("XS");
+  assert(
+    badSizeText.includes("valid T-shirt size") && d.claim.currentStep === "am27_edit_tshirt",
+    "Must reject unsupported XS T-shirt size",
+  );
+  const badSizeBtn = await d.sendButton(INTERACTIVE_IDS.TSHIRT_XL);
+  assert(
+    badSizeBtn.body.includes("invalid or no longer active") &&
+      d.claim.currentStep === "am27_edit_tshirt",
+    "Must reject button_reply for list-only T-shirt selection",
+  );
+  await d.sendList(INTERACTIVE_IDS.TSHIRT_XL);
+  await d.sendButton(INTERACTIVE_IDS.CONFIRM_EDIT);
+  const afterTshirt = gw.existingByPhone.get(phone)!;
+  assert(
+    afterTshirt.tshirtSize === "XL" &&
+      afterTshirt.familyMemberCount === 2 &&
+      afterTshirt.registrationCode === "AM27-WA-EDIT01" &&
+      gw.waRowVersionById.get("wa-reg-1") === 2,
+    "Expected WA T-shirt updated cleanly with rowVersion 2",
+  );
+
+  // Switch family -> individual
+  await d.sendButton(INTERACTIVE_IDS.EVENT_STATUS);
+  await d.sendButton(INTERACTIVE_IDS.EDIT_REGISTRATION);
+  await d.sendList(INTERACTIVE_IDS.EDIT_FIELD_ATTENDANCE);
+  await d.sendButton(INTERACTIVE_IDS.ATTEND_INDIVIDUAL);
+  const saveFamToInd = await d.sendButton(INTERACTIVE_IDS.CONFIRM_EDIT);
+  assert(saveFamToInd.body.includes("Total Attendees: 1"), "Expected total 1 after switch to individual");
+  const finalWa = gw.existingByPhone.get(phone)!;
+  assert(
+    finalWa.attendanceStatus === "attending_without_family" &&
+      finalWa.familyMemberCount === 0 &&
+      finalWa.totalParticipants === 1 &&
+      finalWa.tshirtSize === "XL" &&
+      finalWa.id === "wa-reg-1" &&
+      finalWa.registrationCode === "AM27-WA-EDIT01" &&
+      gw.createdInputs.length === 0,
+    "Expected family->individual update preserving immutable fields",
+  );
+});
+
+Deno.test("legacy website registration with null T-shirt requires selecting size before save", async () => {
+  const gw = new MockGateway();
+  const phone = "+919876590003";
+  gw.alumniByPhone.set(phone, [{
+    userId: "u-legacy",
+    alumniId: "DTEAA-2005-0009",
+    fullName: "Legacy Member",
+    department: "Tool and Die",
+    passOutYear: "2005",
+  }]);
+  gw.webRegistrationsByUserId.set("u-legacy", {
+    source: "website",
+    registrationId: "web-legacy-1",
+    registrationCode: null,
+    userId: "u-legacy",
+    alumniId: "DTEAA-2005-0009",
+    registrantType: "matched_alumni",
+    fullName: "Legacy Member",
+    department: "Tool and Die",
+    passOutYear: "2005",
+    phoneE164: phone,
+    attendanceStatus: "attending_without_family",
+    familyMemberCount: 0,
+    totalParticipants: 1,
+    tshirtSize: null,
+    registrationStatus: "confirmed",
+    rowVersion: 1,
+    createdAt: "2026-12-15T10:00:00.000Z",
+    updatedAt: "2026-12-15T10:00:00.000Z",
+  });
+
+  const d = new ConversationDriver("en", gw, phone);
+  await d.sendButton(INTERACTIVE_IDS.EVENT_STATUS);
+  await d.send("2005");
+  const det = await d.sendButton(INTERACTIVE_IDS.VIEW_REG_DETAILS);
+  assert(det.body.includes("Not chosen yet"), "Expected Not chosen yet for null T-shirt");
+
+  await d.sendButton(INTERACTIVE_IDS.EDIT_REGISTRATION);
+  await d.sendList(INTERACTIVE_IDS.EDIT_FIELD_ATTENDANCE);
+  const mustPickTshirt = await d.sendButton(INTERACTIVE_IDS.ATTEND_INDIVIDUAL);
+  assert(
+    d.claim.currentStep === "am27_edit_tshirt" &&
+      mustPickTshirt.body.includes("T-shirt size"),
+    "Legacy null T-shirt must prompt for size before confirmation",
+  );
+  await d.sendList(INTERACTIVE_IDS.TSHIRT_XXL);
+  await d.sendButton(INTERACTIVE_IDS.CONFIRM_EDIT);
+  assert(
+    gw.webRegistrationsByUserId.get("u-legacy")?.tshirtSize === "XXL",
+    "Expected XXL saved for legacy website row",
+  );
+});
+
+Deno.test("concurrency conflict, unauthorized/ambiguous phone, cancelled rows, closed event, and Tamil flow", async () => {
+  // 1. Concurrent website update detected safely (no silent overwrite)
+  const gwConc = new MockGateway();
+  const concPhone = "+919876590010";
+  gwConc.alumniByPhone.set(concPhone, [{
+    userId: "u-conc",
+    alumniId: "DTEAA-2011-0011",
+    fullName: "Concurrent User",
+    department: "Tool and Die",
+    passOutYear: "2011",
+  }]);
+  gwConc.webRegistrationsByUserId.set("u-conc", {
+    source: "website",
+    registrationId: "web-conc-1",
+    registrationCode: null,
+    userId: "u-conc",
+    alumniId: "DTEAA-2011-0011",
+    registrantType: "matched_alumni",
+    fullName: "Concurrent User",
+    department: "Tool and Die",
+    passOutYear: "2011",
+    phoneE164: concPhone,
+    attendanceStatus: "attending_without_family",
+    familyMemberCount: 0,
+    totalParticipants: 1,
+    tshirtSize: "M",
+    registrationStatus: "confirmed",
+    rowVersion: 1,
+    createdAt: "2026-12-16T08:00:00.000Z",
+    updatedAt: "2026-12-16T08:00:00.000Z",
+  });
+  const dConc = new ConversationDriver("en", gwConc, concPhone);
+  await dConc.sendButton(INTERACTIVE_IDS.EVENT_STATUS);
+  await dConc.send("2011");
+  await dConc.sendButton(INTERACTIVE_IDS.EDIT_REGISTRATION);
+  await dConc.sendList(INTERACTIVE_IDS.EDIT_FIELD_TSHIRT);
+  await dConc.sendList(INTERACTIVE_IDS.TSHIRT_3XL);
+
+  // Simulate concurrent website edit bumping rowVersion 1 -> 2 with family=4, size=XL
+  const currentWeb = gwConc.webRegistrationsByUserId.get("u-conc")!;
+  gwConc.webRegistrationsByUserId.set("u-conc", {
+    ...currentWeb,
+    attendanceStatus: "attending_with_family",
+    familyMemberCount: 4,
+    totalParticipants: 5,
+    tshirtSize: "XL",
+    rowVersion: 2,
+    updatedAt: "2026-12-29T01:30:00.000Z",
+  });
+
+  const conflictOut = await dConc.sendButton(INTERACTIVE_IDS.CONFIRM_EDIT);
+  assert(
+    conflictOut.body.includes("updated elsewhere") &&
+      dConc.claim.currentStep === "am27_manage_menu" &&
+      dConc.claim.flowData.rowVersion === 2,
+    "Expected concurrency conflict message and refreshed rowVersion",
+  );
+  assert(
+    gwConc.webRegistrationsByUserId.get("u-conc")?.tshirtSize === "XL",
+    "Concurrent website edit must NOT be overwritten",
+  );
+
+  // 2. Unauthorized / ambiguous phone / wrong year lockout
+  const gwAuth = new MockGateway();
+  gwAuth.alumniByPhone.set("+919876590011", [
+    { userId: "u-a", alumniId: "DTEAA-2010-1", fullName: "Dup A", department: "DTE", passOutYear: "2010" },
+    { userId: "u-b", alumniId: "DTEAA-2010-2", fullName: "Dup B", department: "DTE", passOutYear: "2010" },
+  ]);
+  const dAmb = new ConversationDriver("en", gwAuth, "+919876590011");
+  const ambOut = await dAmb.sendButton(INTERACTIVE_IDS.EVENT_STATUS);
+  assert(
+    ambOut.body.includes("multiple alumni profiles") &&
+      !ambOut.body.includes("Dup A") &&
+      !ambOut.body.includes("Dup B"),
+    "Ambiguous phone must leak zero PII",
+  );
+
+  gwAuth.alumniByPhone.set("+919876590012", [{
+    userId: "u-sec",
+    alumniId: "DTEAA-2014-0077",
+    fullName: "Secret Member",
+    department: "DTE",
+    passOutYear: "2014",
+  }]);
+  const dLock = new ConversationDriver("en", gwAuth, "+919876590012");
+  await dLock.sendButton(INTERACTIVE_IDS.EVENT_STATUS);
+  await dLock.send("2001");
+  const lockedOut = await dLock.send("2002");
+  assert(
+    lockedOut.includes("Verification did not match") &&
+      !lockedOut.includes("Secret Member") &&
+      dLock.claim.alumniVerifyLockedUntil !== null,
+    "2 failed verify attempts must lock out with zero PII",
+  );
+  const retryLocked = await dLock.sendButton(INTERACTIVE_IDS.EVENT_STATUS);
+  assert(
+    retryLocked.body.includes("Verification did not match") &&
+      dLock.claim.currentFlow === null,
+    "Subsequent lookup during lockout must be blocked",
+  );
+
+  // 3. Cancelled WhatsApp registration & not_attending website row & verified alumnus with no reg
+  const gwCan = new MockGateway();
+  gwCan.waCancelledPhones.add("+919876590013");
+  const dCan = new ConversationDriver("en", gwCan, "+919876590013");
+  const canOut = await dCan.sendButton(INTERACTIVE_IDS.EVENT_STATUS);
+  assert(
+    canOut.body.includes("cancelled") && canOut.body.includes("Register Now"),
+    "Cancelled WA registration must display cancelled notice with Register Now",
+  );
+
+  gwCan.alumniByPhone.set("+919876590014", [{
+    userId: "u-na",
+    alumniId: "DTEAA-2018-0001",
+    fullName: "Not Attending",
+    department: "DTE",
+    passOutYear: "2018",
+  }]);
+  gwCan.webRegistrationsByUserId.set("u-na", {
+    source: "website",
+    registrationId: "web-na-1",
+    registrationCode: null,
+    userId: "u-na",
+    alumniId: "DTEAA-2018-0001",
+    registrantType: "matched_alumni",
+    fullName: "Not Attending",
+    department: "DTE",
+    passOutYear: "2018",
+    phoneE164: "+919876590014",
+    attendanceStatus: "attending_without_family",
+    familyMemberCount: 0,
+    totalParticipants: 0,
+    tshirtSize: null,
+    registrationStatus: "not_attending",
+    rowVersion: 1,
+    createdAt: "2026-12-16T08:00:00.000Z",
+    updatedAt: "2026-12-16T08:00:00.000Z",
+  });
+  const dNa = new ConversationDriver("en", gwCan, "+919876590014");
+  await dNa.sendButton(INTERACTIVE_IDS.EVENT_STATUS);
+  const naOut = await dNa.send("2018");
+  assert(naOut.includes("Not attending"), "not_attending website row must be handled safely");
+
+  // Verified alumnus with NO website or WA registration
+  gwCan.alumniByPhone.set("+919876590015", [{
+    userId: "u-noreg",
+    alumniId: "DTEAA-2019-0001",
+    fullName: "No Reg Alumnus",
+    department: "DTE",
+    passOutYear: "2019",
+  }]);
+  const dNoReg = new ConversationDriver("en", gwCan, "+919876590015");
+  await dNoReg.sendButton(INTERACTIVE_IDS.EVENT_STATUS);
+  const noRegOut = await dNoReg.send("2019");
+  assert(
+    noRegOut.includes("No ALUMNI MEET 2027 registration was found"),
+    "Verified alumnus without registration must see not-found message",
+  );
+
+  // 4. Closed event hides Edit button while allowing View Details
+  const gwClosed = new MockGateway();
+  gwClosed.eventStatus = { ...gwClosed.eventStatus, isOpen: false };
+  gwClosed.existingByPhone.set("+919876590016", {
+    id: "wa-closed",
+    registrationCode: "AM27-WA-CLOSED",
+    registrantType: "non_alumni",
+    matchedAlumniId: null,
+    fullName: "Closed Event User",
+    department: "Tool and Die",
+    passOutYear: "2017",
+    phoneE164: "+919876590016",
+    attendanceStatus: "attending_without_family",
+    familyMemberCount: 0,
+    totalParticipants: 1,
+    tshirtSize: "M",
+    createdAt: "2026-12-27T08:00:00.000Z",
+  });
+  const dClosed = new ConversationDriver("en", gwClosed, "+919876590016");
+  const closedMenu = expectInteractive(
+    await dClosed.sendButton(INTERACTIVE_IDS.EVENT_STATUS),
+    "Expected closed manage menu",
+  );
+  const closedIds = closedMenu.interactive.type === "button"
+    ? closedMenu.interactive.action.buttons.map((b) => b.reply.id)
+    : [];
+  assert(
+    !closedIds.includes(INTERACTIVE_IDS.EDIT_REGISTRATION) &&
+      closedIds.includes(INTERACTIVE_IDS.VIEW_REG_DETAILS),
+    "Closed event must hide Edit button and keep View Details",
+  );
+  const closedTryEdit = await dClosed.send("2");
+  assert(
+    closedTryEdit.includes("closed") && gwClosed.updatedInputs.length === 0,
+    "Text edit attempt on closed event must be blocked",
+  );
+
+  // 5. Full Tamil flow (lookup website reg -> view -> edit -> confirm)
+  const gwTa = new MockGateway();
+  const taPhone = "+919876590020";
+  gwTa.alumniByPhone.set(taPhone, [{
+    userId: "u-ta-web",
+    alumniId: "DTEAA-2013-0021",
+    fullName: "அருண் செல்வன்",
+    department: "Tool and Die",
+    passOutYear: "2013",
+  }]);
+  gwTa.webRegistrationsByUserId.set("u-ta-web", {
+    source: "website",
+    registrationId: "web-ta-1",
+    registrationCode: null,
+    userId: "u-ta-web",
+    alumniId: "DTEAA-2013-0021",
+    registrantType: "matched_alumni",
+    fullName: "அருண் செல்வன்",
+    department: "Tool and Die",
+    passOutYear: "2013",
+    phoneE164: taPhone,
+    attendanceStatus: "attending_without_family",
+    familyMemberCount: 0,
+    totalParticipants: 1,
+    tshirtSize: "L",
+    registrationStatus: "confirmed",
+    rowVersion: 1,
+    createdAt: "2026-12-16T08:00:00.000Z",
+    updatedAt: "2026-12-16T08:00:00.000Z",
+  });
+  const dTa = new ConversationDriver("ta", gwTa, taPhone);
+  const taChallenge = await dTa.sendButton(INTERACTIVE_IDS.EVENT_STATUS);
+  assert(taChallenge.body.includes("தேர்ச்சி ஆண்டை"), "Expected Tamil verify prompt");
+  const taMenu = await dTa.send("2013");
+  assert(taMenu.includes("இணையதளம் (Website)"), "Expected Tamil Website source");
+  const taDetails = await dTa.sendButton(INTERACTIVE_IDS.VIEW_REG_DETAILS);
+  assert(taDetails.body.includes("அருண் செல்வன்"), "Expected Tamil details");
+  await dTa.sendButton(INTERACTIVE_IDS.EDIT_REGISTRATION);
+  await dTa.sendList(INTERACTIVE_IDS.EDIT_FIELD_ATTENDANCE);
+  await dTa.sendButton(INTERACTIVE_IDS.ATTEND_FAMILY);
+  const taBad = await dTa.send("0");
+  assert(taBad.includes("1 முதல் 20"), "Expected Tamil family count validation");
+  const taConfirm = await dTa.send("2");
+  assert(
+    taConfirm.includes("தற்போதைய விவரங்கள்") &&
+      taConfirm.includes("புதிய விவரங்கள்") &&
+      taConfirm.includes("குடும்பத்துடன்"),
+    "Expected Tamil confirm summary",
+  );
+  const taSaved = await dTa.sendButton(INTERACTIVE_IDS.CONFIRM_EDIT);
+  assert(
+    taSaved.body.includes("சேமிக்கப்பட்டன") &&
+      gwTa.webRegistrationsByUserId.get("u-ta-web")?.totalParticipants === 3,
+    "Expected Tamil edit saved confirmation",
+  );
 });

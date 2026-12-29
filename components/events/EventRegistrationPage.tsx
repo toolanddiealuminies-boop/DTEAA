@@ -10,6 +10,7 @@ import {
   formatDateTime,
   formatEventDate,
   getTotalAttendees,
+  isConcurrencyConflictError,
   isEventOver,
   isRegistrationOpen,
   parseFamilyCount,
@@ -143,7 +144,8 @@ const RegistrationFormCard: React.FC<{
   registration: AlumniEventRegistration | null;
   onSaved: (registration: AlumniEventRegistration) => void;
   onCancel?: () => void;
-}> = ({ userData, sessionEmail, registration, onSaved, onCancel }) => {
+  onReload?: () => void;
+}> = ({ userData, sessionEmail, registration, onSaved, onCancel, onReload }) => {
   const [status, setStatus] = useState<AttendanceStatus | null>(registration?.attendance_status ?? null);
   const [familyInput, setFamilyInput] = useState(
     registration?.family_member_count ? String(registration.family_member_count) : '',
@@ -154,6 +156,7 @@ const RegistrationFormCard: React.FC<{
   const [tshirtError, setTshirtError] = useState('');
   const tshirtRef = useRef<HTMLFieldSetElement>(null);
   const [submitError, setSubmitError] = useState('');
+  const [hasConflict, setHasConflict] = useState(false);
   const [saving, setSaving] = useState(false);
   const submittingRef = useRef(false); // Blocks a second submit before re-render.
   const familyRef = useRef<HTMLInputElement>(null);
@@ -201,6 +204,7 @@ const RegistrationFormCard: React.FC<{
 
     submittingRef.current = true;
     setSaving(true);
+    setHasConflict(false);
     try {
       onSaved(await saveRegistration(
         userData.id,
@@ -208,9 +212,11 @@ const RegistrationFormCard: React.FC<{
         status,
         familyCount,
         isAttending ? tshirtSize : null,
+        registration,
       ));
     } catch (err) {
       setSubmitError((err as Error).message);
+      setHasConflict(isConcurrencyConflictError(err));
       setSaving(false);
     } finally {
       submittingRef.current = false;
@@ -342,7 +348,14 @@ const RegistrationFormCard: React.FC<{
         )}
 
         {submitError && (
-          <p role="alert" className="p-4 rounded-lg bg-red-50 border border-red-200 text-red-800">{submitError}</p>
+          <div role="alert" className="p-4 rounded-lg bg-red-50 border border-red-200 text-red-800 space-y-3">
+            <p>{submitError}</p>
+            {hasConflict && onReload && (
+              <Button type="button" variant="outline" size="sm" onClick={onReload}>
+                Reload latest details
+              </Button>
+            )}
+          </div>
         )}
 
         <div className="flex flex-col sm:flex-row gap-3">
@@ -426,6 +439,10 @@ const EventRegistrationPage: React.FC<EventRegistrationPageProps> = ({ userData,
             setEditing(false);
           }}
           onCancel={registration ? () => setEditing(false) : undefined}
+          onReload={() => {
+            setEditing(false);
+            reload();
+          }}
         />
       );
     }
