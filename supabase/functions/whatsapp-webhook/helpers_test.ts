@@ -487,7 +487,7 @@ Deno.test("saveEventRegistrationWithClient enforces optimistic concurrency and R
   const rows = new Map<string, AlumniEventRegistration>();
   let authUid = "user-owner";
   let simulateError: { code?: string; message?: string } | null = null;
-  let lastOp: "update" | "upsert" | null = null;
+  let lastOp: "update" | "insert" | null = null;
 
   const makeTable = (): EventRegistrationsTableClient<AlumniEventRegistration> => ({
     update(payload) {
@@ -530,13 +530,28 @@ Deno.test("saveEventRegistrationWithClient enforces optimistic concurrency and R
       };
       return builder as unknown as ReturnType<EventRegistrationsTableClient<AlumniEventRegistration>["update"]>;
     },
-    upsert(payload, _options) {
-      lastOp = "upsert";
+    insert(payload) {
+      lastOp = "insert";
       return {
         select(_columns: string) {
           return {
             async single() {
               if (simulateError) return { data: null, error: simulateError };
+              const alreadyExists = Array.from(rows.values()).some(
+                (r) =>
+                  r.user_id === payload.user_id &&
+                  payload.event_id === "alumni-meet-2027",
+              );
+              if (alreadyExists) {
+                return {
+                  data: null,
+                  error: {
+                    code: "23505",
+                    message:
+                      'duplicate key value violates unique constraint "event_registrations_user_id_event_id_key"',
+                  },
+                };
+              }
               const created: AlumniEventRegistration = {
                 id: "reg-new",
                 user_id: payload.user_id as string,
@@ -561,22 +576,87 @@ Deno.test("saveEventRegistrationWithClient enforces optimistic concurrency and R
   const toUserErr = (error: { code?: string; message?: string }, fallback: string) =>
     error.code === "P0001" && error.message ? new Error(error.message) : new Error(fallback);
 
-  // 1. First-time registration uses upsert
-  const created = await saveEventRegistrationWithClient({
-    table: makeTable(),
-    eventSlug: "alumni-meet-2027",
-    columns: "id,row_version",
-    userId: "user-owner",
-    alumniId: "DTEAA-2015-0001",
-    status: "attending_without_family",
-    familyMembers: 0,
-    tshirtSize: "M",
-    existingRegistration: null,
-    toError: toUserErr,
-  });
-  if (lastOp !== "upsert" || created.row_version !== 1) {
-    throw new Error("Expected upsert with row_version 1");
+  // 0. Database P0001 rule error during first-time insert surfaces cleanly (not a conflict)
+  simulateError = {
+    code: "P0001",
+    message: "Your membership must be approved or under review to register for this event.",
+  };
+  let insertRuleErr: unknown = null;
+  try {
+    await saveEventRegistrationWithClient({
+      table: makeTable(),
+      eventSlug: "alumni-meet-2027",
+      columns: "id,row_version",
+      userId: "user-owner",
+      alumniId: "DTEAA-2015-0001",
+      status: "attending_without_family",
+      familyMembers: 0,
+      tshirtSize: "M",
+      existingRegistration: null,
+      toError: toUserErr,
+    });
+  } catch (err) {
+    insertRuleErr = err;
   }
+  if (
+    isConcurrencyConflictError(insertRuleErr) ||
+    !(insertRuleErr instanceof Error) ||
+    !insertRuleErr.message.includes("approved or under review")
+  ) {
+    throw new Error("P0001 insert error must surface rule message instead of conflict error");
+  }
+  simulateError = null;
+
+  // 1. Two concurrent first-time registrations (Tab A and Tab B both loaded null)
+  const [tabARes, tabBRes] = await Promise.allSettled([
+    saveEventRegistrationWithClient({
+      table: makeTable(),
+      eventSlug: "alumni-meet-2027",
+      columns: "id,row_version",
+      userId: "user-owner",
+      alumniId: "DTEAA-2015-0001",
+      status: "attending_without_family",
+      familyMembers: 0,
+      tshirtSize: "M",
+      existingRegistration: null,
+      toError: toUserErr,
+    }),
+    saveEventRegistrationWithClient({
+      table: makeTable(),
+      eventSlug: "alumni-meet-2027",
+      columns: "id,row_version",
+      userId: "user-owner",
+      alumniId: "DTEAA-2015-0001",
+      status: "attending_with_family",
+      familyMembers: 4,
+      tshirtSize: "XXL",
+      existingRegistration: null,
+      toError: toUserErr,
+    }),
+  ]);
+  if (lastOp !== "insert") {
+    throw new Error("Expected insert for first-time registration");
+  }
+  if (tabARes.status !== "fulfilled" || tabARes.value.row_version !== 1) {
+    throw new Error("Expected Tab A first-time insert to succeed with row_version 1");
+  }
+  if (
+    tabBRes.status !== "rejected" ||
+    !isConcurrencyConflictError(tabBRes.reason) ||
+    !(tabBRes.reason instanceof Error) ||
+    tabBRes.reason.message !== CONCURRENCY_CONFLICT_MESSAGE
+  ) {
+    throw new Error("Expected Tab B concurrent first-time insert to throw ConcurrencyConflictError");
+  }
+  if (
+    rows.size !== 1 ||
+    rows.get("reg-new")?.tshirt_size !== "M" ||
+    rows.get("reg-new")?.family_member_count !== 0 ||
+    rows.get("reg-new")?.row_version !== 1
+  ) {
+    throw new Error("Concurrent first-time insert must NOT overwrite Tab A's registration");
+  }
+  const created = tabARes.value;
 
   // 2. Authorized update with matching row_version succeeds and bumps row_version to 2
   const updated = await saveEventRegistrationWithClient({

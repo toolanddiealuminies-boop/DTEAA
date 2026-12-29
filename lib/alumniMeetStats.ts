@@ -154,10 +154,7 @@ export interface EventRegistrationsTableClient<T = AlumniEventRegistration> {
       };
     };
   };
-  upsert(
-    payload: Record<string, unknown>,
-    options: { onConflict: string },
-  ): {
+  insert(payload: Record<string, unknown>): {
     select(columns: string): {
       single(): Promise<EventRegistrationsQueryResult<T>>;
     };
@@ -228,20 +225,23 @@ export const saveEventRegistrationWithClient = async (params: {
   }
 
   const { data, error } = await table
-    .upsert(
-      {
-        user_id: userId,
-        alumni_id: alumniId,
-        event_id: eventSlug,
-        ...payload,
-      },
-      { onConflict: 'user_id,event_id' },
-    )
+    .insert({
+      user_id: userId,
+      alumni_id: alumniId,
+      event_id: eventSlug,
+      ...payload,
+    })
     .select(columns)
     .single();
-  if (error || !data) {
+  if (error) {
+    if (error.code === '23505') {
+      throw new ConcurrencyConflictError();
+    }
+    throw toError(error, 'Could not save your registration. Please try again.');
+  }
+  if (!data) {
     throw toError(
-      error || { message: 'Empty registration result' },
+      { message: 'Empty registration result' },
       'Could not save your registration. Please try again.',
     );
   }
