@@ -4,6 +4,32 @@ import { Search, Users, MapPin, Building2, GraduationCap, ChevronRight, X, Mail,
 import { supabase } from '../../lib/supabaseClient';
 import type { UserData, PrivacySettings } from '../../types';
 
+interface DirectoryRpcRow {
+  id: string;
+  alumni_id: string | null;
+  status: string;
+  profile_photo: string | null;
+  first_name: string | null;
+  last_name: string | null;
+  pass_out_year: string | null;
+  highest_qualification: string | null;
+  specialization: string | null;
+  email: string | null;
+  mobile: string | null;
+  present_city: string | null;
+  present_state: string | null;
+  present_country: string | null;
+  employee_experiences: UserData['experience']['employee'] | null;
+  entrepreneur_experiences: UserData['experience']['entrepreneur'] | null;
+  is_open_to_work: boolean | null;
+  open_to_work_details: UserData['experience']['openToWorkDetails'] | null;
+  show_email: boolean | null;
+  show_phone: boolean | null;
+  show_company: boolean | null;
+  show_location: boolean | null;
+  profile_completeness: number | null;
+}
+
 interface AlumniMember {
   id: string;
   personal: UserData['personal'];
@@ -11,39 +37,15 @@ interface AlumniMember {
   experience: UserData['experience'];
   privacy: PrivacySettings;
   status: string;
+  profileCompleteness: number;
 }
 
 
 const defaultPrivacy: PrivacySettings = {
-  showEmail: true,
+  showEmail: false,
   showPhone: false,
   showCompany: false,
   showLocation: false,
-};
-
-const calculateProfileCompleteness = (member: AlumniMember): number => {
-  let filled = 0;
-  const total = 17;
-  
-  if (member.personal.firstName) filled++;
-  if (member.personal.lastName) filled++;
-  if (member.personal.passOutYear) filled++;
-  if (member.personal.dob) filled++;
-  if (member.personal.bloodGroup) filled++;
-  if (member.personal.highestQualification) filled++;
-  if (member.personal.email) filled++;
-  if (member.personal.profilePhoto) filled++;
-  if (member.personal.specialization) filled++;
-  if (member.personal.altEmail) filled++;
-  if (member.contact.mobile) filled++;
-  if (member.contact.presentAddress?.city) filled++;
-  if (member.contact.presentAddress?.state) filled++;
-  if (member.contact.presentAddress?.country) filled++;
-  if (member.contact.presentAddress?.pincode) filled++;
-  if (member.contact.telephone) filled++;
-  if (member.experience.employee.length > 0 || member.experience.entrepreneur.length > 0) filled++;
-  
-  return Math.round((filled / total) * 100);
 };
 
 const getCompletenessLabel = (percentage: number): { label: string; color: string } => {
@@ -85,7 +87,7 @@ const StatusBadge: React.FC<{ status: string }> = ({ status }) => {
 
 const AlumniCard: React.FC<{ member: AlumniMember; onViewProfile: (id: string) => void }> = ({ member, onViewProfile }) => {
   const privacy = member.privacy || defaultPrivacy;
-  const completeness = calculateProfileCompleteness(member);
+  const completeness = member.profileCompleteness;
   const { label: completenessLabel, color: completenessColor } = getCompletenessLabel(completeness);
   const currentCompany = getCurrentCompany(member);
   const location = member.contact.presentAddress?.city && member.contact.presentAddress?.country
@@ -154,11 +156,19 @@ const AlumniCard: React.FC<{ member: AlumniMember; onViewProfile: (id: string) =
         )}
       </div>
 
-      <div className="mt-3 flex items-center justify-between">
+      <div className="mt-3 flex items-center justify-between gap-2">
         <p className={`text-sm font-medium ${completenessColor}`}>
           {completenessLabel}
         </p>
-        <StatusBadge status={member.status} />
+        <div className="flex items-center gap-1.5">
+          {member.experience.isOpenToWork && (
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium border bg-emerald-50 text-emerald-700 border-emerald-200">
+              <Briefcase className="w-3 h-3" />
+              Open to Work
+            </span>
+          )}
+          <StatusBadge status={member.status} />
+        </div>
       </div>
 
       <button
@@ -181,6 +191,7 @@ interface AlumniDirectoryProps {
 const AlumniDirectory: React.FC<AlumniDirectoryProps> = ({ currentUserId, onViewProfile }) => {
   const [members, setMembers] = useState<AlumniMember[]>([]);
   const [loading, setLoading] = useState(true);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedMember, setSelectedMember] = useState<AlumniMember | null>(null);
 
@@ -190,127 +201,112 @@ const AlumniDirectory: React.FC<AlumniDirectoryProps> = ({ currentUserId, onView
 
   const fetchMembers = async () => {
     setLoading(true);
+    setErrorMessage(null);
     try {
-      // Fetch all profiles regardless of status
-      const { data: profiles, error: profileError } = await supabase
-        .from('profiles')
-        .select('id, alumni_id, profile_photo, status');
+      const { data: directoryRows, error: directoryError } = await supabase.rpc(
+        'get_verified_alumni_directory'
+      );
 
-      if (profileError) {
-        console.error('Error fetching profiles:', profileError);
+      if (directoryError) {
+        console.error('Error fetching verified alumni directory:', directoryError);
+        setMembers([]);
+        setErrorMessage('Unable to load the alumni directory right now. Please try again.');
+        return;
+      }
+
+      const rows = (directoryRows || []) as DirectoryRpcRow[];
+      if (rows.length === 0) {
         setMembers([]);
         return;
       }
 
-      if (!profiles || profiles.length === 0) {
-        setMembers([]);
-        return;
-      }
-
-      // Fetch related data for all verified profiles
-      const userIds = profiles.map(p => p.id);
-      
-      const [personalRes, contactRes, employeeRes, entrepreneurRes, openToWorkRes, privacyRes] = await Promise.all([
-        supabase.from('personal_details').select('*').in('user_id', userIds),
-        supabase.from('contact_details').select('*').in('user_id', userIds),
-        supabase.from('employee_experiences').select('*').in('user_id', userIds),
-        supabase.from('entrepreneur_experiences').select('*').in('user_id', userIds),
-        supabase.from('open_to_work_details').select('*').in('user_id', userIds),
-        supabase.from('privacy_settings').select('*').in('user_id', userIds),
-      ]);
-
-      // Map data by user_id for quick lookup
-      const personalMap = new Map((personalRes.data || []).map(p => [p.user_id, p]));
-      const contactMap = new Map((contactRes.data || []).map(c => [c.user_id, c]));
-      const privacyMap = new Map((privacyRes.data || []).map(p => [p.user_id, p]));
-      const openToWorkMap = new Map((openToWorkRes.data || []).map(o => [o.user_id, o]));
-      
-      // Group experiences by user_id
-      const employeeMap = new Map<string, any[]>();
-      (employeeRes.data || []).forEach(e => {
-        if (!employeeMap.has(e.user_id)) employeeMap.set(e.user_id, []);
-        employeeMap.get(e.user_id)!.push(e);
-      });
-      const entrepreneurMap = new Map<string, any[]>();
-      (entrepreneurRes.data || []).forEach(e => {
-        if (!entrepreneurMap.has(e.user_id)) entrepreneurMap.set(e.user_id, []);
-        entrepreneurMap.get(e.user_id)!.push(e);
-      });
-
-      // Combine into member objects
-      const membersData = profiles.map(profile => {
-        const personal = personalMap.get(profile.id);
-        const contact = contactMap.get(profile.id);
-        const privacy = privacyMap.get(profile.id);
-        const openToWork = openToWorkMap.get(profile.id);
-        const employees = employeeMap.get(profile.id) || [];
-        const entrepreneurs = entrepreneurMap.get(profile.id) || [];
+      const membersData: AlumniMember[] = rows.map(row => {
+        const showEmail = Boolean(row.show_email);
+        const showPhone = Boolean(row.show_phone);
+        const showCompany = Boolean(row.show_company);
+        const showLocation = Boolean(row.show_location);
+        const isOpenToWork = Boolean(row.is_open_to_work);
+        const employees = showCompany && Array.isArray(row.employee_experiences)
+          ? row.employee_experiences
+          : [];
+        const entrepreneurs = showCompany && Array.isArray(row.entrepreneur_experiences)
+          ? row.entrepreneur_experiences
+          : [];
+        const openToWorkDetails = isOpenToWork && row.open_to_work_details
+          ? row.open_to_work_details
+          : {
+              technicalSkills: '',
+              certifications: '',
+              softSkills: '',
+              other: '',
+            };
 
         return {
-          id: profile.id,
-          status: profile.status,
+          id: row.id,
+          status: row.status,
+          profileCompleteness: typeof row.profile_completeness === 'number' ? row.profile_completeness : 0,
           personal: {
-            firstName: personal?.first_name || '',
-            lastName: personal?.last_name || '',
-            passOutYear: personal?.pass_out_year || '',
-            dob: personal?.dob || '',
-            bloodGroup: personal?.blood_group || '',
-            email: personal?.email || '',
-            altEmail: personal?.alt_email || '',
-            highestQualification: personal?.highest_qualification || '',
-            specialization: personal?.specialization || '',
-            profilePhoto: profile.profile_photo || '',
+            firstName: row.first_name || '',
+            lastName: row.last_name || '',
+            passOutYear: row.pass_out_year || '',
+            dob: '',
+            bloodGroup: '',
+            email: showEmail ? (row.email || '') : '',
+            altEmail: '',
+            highestQualification: row.highest_qualification || '',
+            specialization: row.specialization || '',
+            profilePhoto: row.profile_photo || '',
           },
           contact: {
             presentAddress: {
-              city: contact?.present_city || '',
-              state: contact?.present_state || '',
-              pincode: contact?.present_pincode || '',
-              country: contact?.present_country || '',
+              city: showLocation ? (row.present_city || '') : '',
+              state: showLocation ? (row.present_state || '') : '',
+              pincode: '',
+              country: showLocation ? (row.present_country || '') : '',
             },
             permanentAddress: {
-              city: contact?.permanent_city || '',
-              state: contact?.permanent_state || '',
-              pincode: contact?.permanent_pincode || '',
-              country: contact?.permanent_country || '',
+              city: '',
+              state: '',
+              pincode: '',
+              country: '',
             },
-            sameAsPresentAddress: contact?.same_as_present_address || false,
-            mobile: contact?.mobile || '',
-            telephone: contact?.telephone || '',
+            sameAsPresentAddress: false,
+            mobile: showPhone ? (row.mobile || '') : '',
+            telephone: '',
           },
           experience: {
-            employee: employees.map((e: any) => ({
+            employee: employees.map(e => ({
               id: e.id,
-              companyName: e.company_name || '',
+              companyName: e.companyName || '',
               designation: e.designation || '',
-              startDate: e.start_date || '',
-              endDate: e.end_date || '',
-              isCurrentEmployer: e.is_current_employer || false,
-              city: e.city || '',
-              state: e.state || '',
-              country: e.country || '',
+              startDate: e.startDate || '',
+              endDate: e.endDate || '',
+              isCurrentEmployer: Boolean(e.isCurrentEmployer),
+              city: showLocation ? (e.city || '') : '',
+              state: showLocation ? (e.state || '') : '',
+              country: showLocation ? (e.country || '') : '',
             })),
-            entrepreneur: entrepreneurs.map((e: any) => ({
+            entrepreneur: entrepreneurs.map(e => ({
               id: e.id,
-              companyName: e.company_name || '',
-              natureOfBusiness: e.nature_of_business || '',
-              city: e.city || '',
-              state: e.state || '',
-              country: e.country || '',
+              companyName: e.companyName || '',
+              natureOfBusiness: e.natureOfBusiness || '',
+              city: showLocation ? (e.city || '') : '',
+              state: showLocation ? (e.state || '') : '',
+              country: showLocation ? (e.country || '') : '',
             })),
-            isOpenToWork: openToWork?.is_open_to_work || false,
+            isOpenToWork,
             openToWorkDetails: {
-              technicalSkills: openToWork?.technical_skills || '',
-              certifications: openToWork?.certifications || '',
-              softSkills: openToWork?.soft_skills || '',
-              other: openToWork?.other || '',
+              technicalSkills: openToWorkDetails.technicalSkills || '',
+              certifications: openToWorkDetails.certifications || '',
+              softSkills: openToWorkDetails.softSkills || '',
+              other: openToWorkDetails.other || '',
             },
           },
           privacy: {
-            showEmail: privacy?.show_email ?? true,
-            showPhone: privacy?.show_phone ?? false,
-            showCompany: privacy?.show_company ?? false,
-            showLocation: privacy?.show_location ?? false,
+            showEmail,
+            showPhone,
+            showCompany,
+            showLocation,
           },
         };
       });
@@ -323,6 +319,7 @@ const AlumniDirectory: React.FC<AlumniDirectoryProps> = ({ currentUserId, onView
     } catch (err) {
       console.error('Fetch error:', err);
       setMembers([]);
+      setErrorMessage('Unable to load the alumni directory right now. Please try again.');
     } finally {
       setLoading(false);
     }
@@ -335,8 +332,16 @@ const AlumniDirectory: React.FC<AlumniDirectoryProps> = ({ currentUserId, onView
       if (searchQuery) {
         const query = searchQuery.toLowerCase();
         const fullName = `${member.personal.firstName} ${member.personal.lastName}`.toLowerCase();
-        const company = getCurrentCompany(member)?.company?.toLowerCase() || '';
-        if (!fullName.includes(query) && !company.includes(query)) {
+        const passOutYear = (member.personal.passOutYear || '').toLowerCase();
+        const current = member.privacy.showCompany ? getCurrentCompany(member) : null;
+        const company = current?.company?.toLowerCase() || '';
+        const designation = current?.designation?.toLowerCase() || '';
+        if (
+          !fullName.includes(query) &&
+          !passOutYear.includes(query) &&
+          !company.includes(query) &&
+          !designation.includes(query)
+        ) {
           return false;
         }
       }
@@ -400,6 +405,18 @@ const AlumniDirectory: React.FC<AlumniDirectoryProps> = ({ currentUserId, onView
                 </div>
               </div>
             ))}
+          </div>
+        ) : errorMessage ? (
+          <div className="bg-white rounded-xl border border-red-200 p-8 text-center">
+            <Shield className="w-12 h-12 text-red-400 mx-auto mb-3" />
+            <h3 className="font-semibold text-light-text-primary mb-1">Could not load directory</h3>
+            <p className="text-sm text-light-text-secondary mb-4">{errorMessage}</p>
+            <button
+              onClick={fetchMembers}
+              className="px-4 py-2 bg-primary text-white text-sm font-medium rounded-lg hover:bg-primary-hover transition-colors"
+            >
+              Retry
+            </button>
           </div>
         ) : filteredMembers.length === 0 ? (
           <div className="bg-white rounded-xl border border-light-border p-8 text-center">
@@ -467,8 +484,14 @@ const AlumniDirectory: React.FC<AlumniDirectoryProps> = ({ currentUserId, onView
                     <GraduationCap className="w-4 h-4 text-primary" />
                     <span className="text-sm text-light-text-secondary">Batch of {selectedMember.personal.passOutYear}</span>
                   </div>
-                  <div className="mt-1">
+                  <div className="mt-1 flex items-center gap-2">
                     <StatusBadge status={selectedMember.status} />
+                    {selectedMember.experience.isOpenToWork && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium border bg-emerald-50 text-emerald-700 border-emerald-200">
+                        <Briefcase className="w-3 h-3" />
+                        Open to Work
+                      </span>
+                    )}
                   </div>
                 </div>
               </div>
@@ -550,6 +573,36 @@ const AlumniDirectory: React.FC<AlumniDirectoryProps> = ({ currentUserId, onView
 
                   {selectedMember.experience.employee.length === 0 && selectedMember.experience.entrepreneur.length === 0 && (
                     <p className="text-sm text-gray-400 italic">No professional experience listed.</p>
+                  )}
+                </div>
+              )}
+
+              {/* Open to Work - Opt-In Only */}
+              {selectedMember.experience.isOpenToWork && (
+                <div className="bg-emerald-50 border border-emerald-200 rounded-lg p-4 space-y-2">
+                  <h4 className="font-semibold text-emerald-900 flex items-center gap-2">
+                    <Briefcase className="w-4 h-4 text-emerald-700" />
+                    Open to Work
+                  </h4>
+                  {selectedMember.experience.openToWorkDetails?.technicalSkills && (
+                    <p className="text-sm text-emerald-900">
+                      <span className="font-medium">Technical Skills:</span> {selectedMember.experience.openToWorkDetails.technicalSkills}
+                    </p>
+                  )}
+                  {selectedMember.experience.openToWorkDetails?.certifications && (
+                    <p className="text-sm text-emerald-900">
+                      <span className="font-medium">Certifications:</span> {selectedMember.experience.openToWorkDetails.certifications}
+                    </p>
+                  )}
+                  {selectedMember.experience.openToWorkDetails?.softSkills && (
+                    <p className="text-sm text-emerald-900">
+                      <span className="font-medium">Soft Skills:</span> {selectedMember.experience.openToWorkDetails.softSkills}
+                    </p>
+                  )}
+                  {selectedMember.experience.openToWorkDetails?.other && (
+                    <p className="text-sm text-emerald-900">
+                      <span className="font-medium">Other:</span> {selectedMember.experience.openToWorkDetails.other}
+                    </p>
                   )}
                 </div>
               )}
