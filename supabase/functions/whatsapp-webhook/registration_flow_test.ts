@@ -2435,9 +2435,11 @@ Deno.test("concurrency conflict, unauthorized/ambiguous phone, cancelled rows, c
   const conflictOut = await dConc.sendButton(INTERACTIVE_IDS.CONFIRM_EDIT);
   assert(
     conflictOut.body.includes("updated elsewhere") &&
+      conflictOut.body.includes("Total Attendees: 5") &&
+      conflictOut.body.includes("T-shirt Size: XL") &&
       dConc.claim.currentStep === "am27_manage_menu" &&
       dConc.claim.flowData.rowVersion === 2,
-    "Expected concurrency conflict message and refreshed rowVersion",
+    "Expected concurrency conflict message with refreshed latest details and rowVersion",
   );
   assert(
     gwConc.webRegistrationsByUserId.get("u-conc")?.tshirtSize === "XL",
@@ -2788,5 +2790,102 @@ Deno.test("cancelled WhatsApp registration respects lookup precedence with exist
   assert(
     noWebResult.includes("No ALUMNI MEET 2027 registration was found"),
     "Cancelled WA + alumni without web reg must report no active registration after verify",
+  );
+});
+
+Deno.test("edit confirm guards: mid-edit event deadline close, unauthorized RPC rejection, and replayed CONFIRM_EDIT", async () => {
+  // 1. Event closes AFTER entering edit flow, BEFORE tapping CONFIRM_EDIT
+  const gwClosed = new MockGateway();
+  const phone = "+919876592200";
+  gwClosed.existingByPhone.set(phone, {
+    id: "wa-deadline-1",
+    registrationCode: "AM27-WA-DEAD1",
+    registrantType: "non_alumni",
+    matchedAlumniId: null,
+    fullName: "Deadline User",
+    department: "Tool and Die",
+    passOutYear: "2014",
+    phoneE164: phone,
+    attendanceStatus: "attending_without_family",
+    familyMemberCount: 0,
+    totalParticipants: 1,
+    tshirtSize: "M",
+    createdAt: "2026-12-27T08:00:00.000Z",
+  });
+  gwClosed.waRowVersionById.set("wa-deadline-1", 1);
+
+  const dClosed = new ConversationDriver("en", gwClosed, phone);
+  await dClosed.sendButton(INTERACTIVE_IDS.EVENT_STATUS);
+  await dClosed.sendButton(INTERACTIVE_IDS.EDIT_REGISTRATION);
+  await dClosed.sendList(INTERACTIVE_IDS.EDIT_FIELD_TSHIRT);
+  await dClosed.sendList(INTERACTIVE_IDS.TSHIRT_XL);
+
+  // Deadline passes before user confirms
+  gwClosed.eventStatus = { ...gwClosed.eventStatus, isOpen: false };
+  const deadlineOut = await dClosed.sendButton(INTERACTIVE_IDS.CONFIRM_EDIT);
+  assert(
+    deadlineOut.body.includes("not open") &&
+      dClosed.claim.currentFlow === null &&
+      dClosed.claim.currentStep === "main_menu" &&
+      gwClosed.existingByPhone.get(phone)?.tshirtSize === "M",
+    "Mid-edit event close must block update and clear flow",
+  );
+
+  // Replaying CONFIRM_EDIT button at main_menu must be rejected without calling updateEventRegistration
+  const callsBeforeReplay = gwClosed.updatedInputs.length;
+  const replayOut = await dClosed.sendButton(INTERACTIVE_IDS.CONFIRM_EDIT);
+  assert(
+    replayOut.body.includes("invalid or no longer active") &&
+      gwClosed.updatedInputs.length === callsBeforeReplay,
+    "Replayed CONFIRM_EDIT at main_menu must be ignored safely",
+  );
+
+  // 2. Unauthorized RPC rejection (e.g., phone ownership changed mid-edit)
+  const gwUnauth = new MockGateway();
+  const webPhone = "+919876592201";
+  gwUnauth.alumniByPhone.set(webPhone, [{
+    userId: "u-idor-1",
+    alumniId: "DTEAA-2015-0303",
+    fullName: "Original Owner",
+    department: "Tool and Die",
+    passOutYear: "2015",
+  }]);
+  gwUnauth.webRegistrationsByUserId.set("u-idor-1", {
+    source: "website",
+    registrationId: "web-idor-1",
+    registrationCode: null,
+    userId: "u-idor-1",
+    alumniId: "DTEAA-2015-0303",
+    registrantType: "matched_alumni",
+    fullName: "Original Owner",
+    department: "Tool and Die",
+    passOutYear: "2015",
+    phoneE164: webPhone,
+    attendanceStatus: "attending_without_family",
+    familyMemberCount: 0,
+    totalParticipants: 1,
+    tshirtSize: "L",
+    registrationStatus: "confirmed",
+    rowVersion: 1,
+    createdAt: "2026-12-16T08:00:00.000Z",
+    updatedAt: "2026-12-16T08:00:00.000Z",
+  });
+
+  const dUnauth = new ConversationDriver("en", gwUnauth, webPhone);
+  await dUnauth.sendButton(INTERACTIVE_IDS.EVENT_STATUS);
+  await dUnauth.send("2015");
+  await dUnauth.sendButton(INTERACTIVE_IDS.EDIT_REGISTRATION);
+  await dUnauth.sendList(INTERACTIVE_IDS.EDIT_FIELD_TSHIRT);
+  await dUnauth.sendList(INTERACTIVE_IDS.TSHIRT_3XL);
+
+  // Simulate profile phone number reassigned / removed before CONFIRM_EDIT
+  gwUnauth.alumniByPhone.delete(webPhone);
+  const unauthOut = await dUnauth.sendButton(INTERACTIVE_IDS.CONFIRM_EDIT);
+  assert(
+    unauthOut.body.includes("not authorized") &&
+      dUnauth.claim.currentFlow === null &&
+      dUnauth.claim.currentStep === "main_menu" &&
+      gwUnauth.webRegistrationsByUserId.get("u-idor-1")?.tshirtSize === "L",
+    "Unauthorized mid-edit ownership change must fail closed without mutating registration",
   );
 });

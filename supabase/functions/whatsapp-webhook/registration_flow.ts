@@ -3083,11 +3083,12 @@ export async function processWhatsAppMessage(
             };
 
             return toOutput(
-              buildManageRegistrationMenuMessage(
+              buildRegistrationDetailsMessage(
                 locale,
-                formatManageMenuBody(
+                formatRegistrationDetailsBody(
                   locale,
                   refreshedDraft,
+                  phoneE164,
                   concurrencyConflictNotice(locale),
                 ),
                 { allowEdit: true },
