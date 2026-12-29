@@ -72,7 +72,9 @@ SET search_path = public, pg_temp
 AS $$
 BEGIN
   NEW.updated_at := now();
-  NEW.row_version := COALESCE(OLD.row_version, 1) + 1;
+  IF TG_OP = 'UPDATE' THEN
+    NEW.row_version := COALESCE(OLD.row_version, 1) + 1;
+  END IF;
   RETURN NEW;
 END;
 $$;
@@ -93,10 +95,15 @@ CREATE INDEX IF NOT EXISTS event_whatsapp_registrations_cancelled_phone_idx
 --   1) Confirmed WhatsApp registration by exact E.164 phone.
 --   2) Normalized alumni profile match (status IN ('verified', 'pending')).
 --      - If >1 match: return 'ambiguous_phone_match' with zero PII.
---      - If 1 match with pass_out_year: return 'web_verification_required'
---        with ONLY candidate_user_id and candidate_pass_out_year (never leak
---        profile fields or website registration existence prior to challenge).
---   3) Otherwise check if a cancelled WhatsApp registration exists for this phone.
+--      - If 1 match with valid pass_out_year (1950-2027): return
+--        'web_verification_required' with ONLY candidate_user_id and
+--        candidate_pass_out_year (never leak profile fields or website
+--        registration existence prior to challenge).
+--      - If 1 match with missing/blank/invalid pass_out_year: return
+--        'verification_unavailable' with zero PII (do NOT fall through to
+--        'cancelled_whatsapp' or 'not_found').
+--   3) Otherwise (v_match_count = 0) check if a cancelled WhatsApp
+--      registration exists for this phone.
 CREATE OR REPLACE FUNCTION public.lookup_whatsapp_registration_status(
   p_event_slug TEXT,
   p_phone_e164 TEXT
@@ -250,7 +257,9 @@ BEGIN
       AND p.status IN ('verified', 'pending')
     LIMIT 1;
 
-    IF v_pass_out_year IS NOT NULL THEN
+    IF v_pass_out_year IS NOT NULL
+       AND v_pass_out_year ~ '^[0-9]{4}$'
+       AND v_pass_out_year::INTEGER BETWEEN 1950 AND 2027 THEN
       RETURN QUERY SELECT
         'web_verification_required'::TEXT,
         NULL::TEXT,
@@ -276,6 +285,31 @@ BEGIN
         v_pass_out_year;
       RETURN;
     END IF;
+
+    RETURN QUERY SELECT
+      'verification_unavailable'::TEXT,
+      NULL::TEXT,
+      NULL::UUID,
+      NULL::TEXT,
+      NULL::UUID,
+      NULL::TEXT,
+      NULL::TEXT,
+      NULL::TEXT,
+      NULL::TEXT,
+      NULL::TEXT,
+      NULL::TEXT,
+      NULL::TEXT,
+      NULL::INTEGER,
+      NULL::INTEGER,
+      NULL::TEXT,
+      NULL::TEXT,
+      NULL::INTEGER,
+      NULL::TIMESTAMPTZ,
+      NULL::TIMESTAMPTZ,
+      1,
+      NULL::UUID,
+      NULL::TEXT;
+    RETURN;
   END IF;
 
   -- Step 3: Check for a cancelled WhatsApp registration.
@@ -992,6 +1026,7 @@ BEGIN
   WHERE id = v_web.id
     AND event_id = p_event_slug
     AND user_id = p_verified_user_id
+    AND attendance_status IN ('attending_without_family', 'attending_with_family')
     AND row_version = p_expected_row_version
   RETURNING * INTO v_web;
 
@@ -1057,7 +1092,9 @@ GRANT EXECUTE ON FUNCTION public.update_event_registration_from_whatsapp(TEXT, U
 DO $$
 DECLARE
   v_fn TEXT;
+  v_sig TEXT;
   v_prosecdef BOOLEAN;
+  v_trigger_count INTEGER;
 BEGIN
   IF NOT EXISTS (
     SELECT 1
@@ -1077,6 +1114,34 @@ BEGIN
       AND column_name = 'row_version'
   ) THEN
     RAISE EXCEPTION 'Missing row_version column on public.event_whatsapp_registrations';
+  END IF;
+
+  SELECT count(*)::INTEGER
+  INTO v_trigger_count
+  FROM pg_trigger t
+  JOIN pg_class c ON c.oid = t.tgrelid
+  JOIN pg_namespace n ON n.oid = c.relnamespace
+  WHERE n.nspname = 'public'
+    AND c.relname = 'event_registrations'
+    AND t.tgname = 'bump_event_registrations_row_version'
+    AND NOT t.tgisinternal;
+
+  IF v_trigger_count <> 1 THEN
+    RAISE EXCEPTION 'Expected exactly 1 bump_event_registrations_row_version trigger, found %', v_trigger_count;
+  END IF;
+
+  SELECT count(*)::INTEGER
+  INTO v_trigger_count
+  FROM pg_trigger t
+  JOIN pg_class c ON c.oid = t.tgrelid
+  JOIN pg_namespace n ON n.oid = c.relnamespace
+  WHERE n.nspname = 'public'
+    AND c.relname = 'event_whatsapp_registrations'
+    AND t.tgname = 'touch_event_whatsapp_registrations_updated_at'
+    AND NOT t.tgisinternal;
+
+  IF v_trigger_count <> 1 THEN
+    RAISE EXCEPTION 'Expected exactly 1 touch_event_whatsapp_registrations_updated_at trigger, found %', v_trigger_count;
   END IF;
 
   FOREACH v_fn IN ARRAY ARRAY[
@@ -1100,6 +1165,22 @@ BEGIN
 
     IF v_prosecdef IS TRUE THEN
       RAISE EXCEPTION 'Function public.% must be SECURITY INVOKER', v_fn;
+    END IF;
+  END LOOP;
+
+  FOREACH v_sig IN ARRAY ARRAY[
+    'public.lookup_whatsapp_registration_status(text, text)',
+    'public.get_verified_web_registration_for_whatsapp(text, text, uuid)',
+    'public.update_event_registration_from_whatsapp(text, uuid, text, text, uuid, uuid, integer, text, integer, text)'
+  ] LOOP
+    IF NOT has_function_privilege('service_role', v_sig, 'EXECUTE') THEN
+      RAISE EXCEPTION 'service_role must have EXECUTE on %', v_sig;
+    END IF;
+    IF has_function_privilege('anon', v_sig, 'EXECUTE') THEN
+      RAISE EXCEPTION 'anon must NOT have EXECUTE on %', v_sig;
+    END IF;
+    IF has_function_privilege('authenticated', v_sig, 'EXECUTE') THEN
+      RAISE EXCEPTION 'authenticated must NOT have EXECUTE on %', v_sig;
     END IF;
   END LOOP;
 END;

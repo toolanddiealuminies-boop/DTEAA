@@ -1,6 +1,7 @@
 import {
   ALUMNI_MEET_2027_FLOW,
   ALUMNI_MEET_2027_MANAGE_FLOW,
+  parsePassOutYear,
   unsupportedMessageReply,
   type Locale,
   type TshirtSize,
@@ -191,12 +192,22 @@ class MockGateway implements RegistrationDataGateway {
       };
     }
     if (matches.length === 1) {
+      const validYear = parsePassOutYear(matches[0].passOutYear);
+      if (!validYear) {
+        return {
+          lookupStatus: "verification_unavailable",
+          registration: null,
+          alumniMatchCount: 1,
+          candidateUserId: null,
+          candidatePassOutYear: null,
+        };
+      }
       return {
         lookupStatus: "web_verification_required",
         registration: null,
         alumniMatchCount: 1,
         candidateUserId: matches[0].userId,
-        candidatePassOutYear: matches[0].passOutYear,
+        candidatePassOutYear: validYear,
       };
     }
 
@@ -2621,5 +2632,161 @@ Deno.test("concurrency conflict, unauthorized/ambiguous phone, cancelled rows, c
     taSaved.body.includes("சேமிக்கப்பட்டன") &&
       gwTa.webRegistrationsByUserId.get("u-ta-web")?.totalParticipants === 3,
     "Expected Tamil edit saved confirmation",
+  );
+});
+
+Deno.test("missing, blank, or invalid pass_out_year returns verification_unavailable without claiming no registration", async () => {
+  for (const [idx, badYear] of ["", "   ", "1940", "abcd"].entries()) {
+    const gw = new MockGateway();
+    const phone = `+91987659200${idx}`;
+    gw.alumniByPhone.set(phone, [{
+      userId: `u-missing-yr-${idx}`,
+      alumniId: `DTEAA-0000-000${idx}`,
+      fullName: "Private Incomplete Profile",
+      department: "Tool and Die",
+      passOutYear: badYear,
+    }]);
+    gw.webRegistrationsByUserId.set(`u-missing-yr-${idx}`, {
+      source: "website",
+      registrationId: `web-missing-${idx}`,
+      registrationCode: null,
+      userId: `u-missing-yr-${idx}`,
+      alumniId: `DTEAA-0000-000${idx}`,
+      registrantType: "matched_alumni",
+      fullName: "Private Incomplete Profile",
+      department: "Tool and Die",
+      passOutYear: badYear,
+      phoneE164: phone,
+      attendanceStatus: "attending_without_family",
+      familyMemberCount: 0,
+      totalParticipants: 1,
+      tshirtSize: "M",
+      registrationStatus: "confirmed",
+      rowVersion: 1,
+      createdAt: "2026-12-16T08:00:00.000Z",
+      updatedAt: "2026-12-16T08:00:00.000Z",
+    });
+    // Even if a cancelled WA row exists for the same phone, must return verification_unavailable.
+    gw.waCancelledPhones.add(phone);
+
+    const dEn = new ConversationDriver("en", gw, phone);
+    const outEn = await dEn.sendButton(INTERACTIVE_IDS.EVENT_STATUS);
+    assert(
+      outEn.body.includes("Year of Passing is missing or incomplete") &&
+        !outEn.body.includes("No ALUMNI MEET 2027 registration was found") &&
+        !outEn.body.includes("Private Incomplete Profile") &&
+        !outEn.body.includes("DTEAA-0000"),
+      `EN missing pass_out_year "${badYear}" must show verification_unavailable with zero PII`,
+    );
+
+    const dTa = new ConversationDriver("ta", gw, phone);
+    const outTa = await dTa.sendButton(INTERACTIVE_IDS.EVENT_STATUS);
+    assert(
+      outTa.body.includes("தேர்ச்சி ஆண்டு முழுமையாக இல்லாததால்") &&
+        !outTa.body.includes("பதிவு எதுவும் இல்லை") &&
+        !outTa.body.includes("Private Incomplete Profile"),
+      `TA missing pass_out_year "${badYear}" must show Tamil verification_unavailable with zero PII`,
+    );
+  }
+});
+
+Deno.test("cancelled WhatsApp registration respects lookup precedence with existing website registration", async () => {
+  const gw = new MockGateway();
+  const phone = "+919876592100";
+  gw.waCancelledPhones.add(phone);
+  gw.alumniByPhone.set(phone, [{
+    userId: "u-can-web",
+    alumniId: "DTEAA-2016-0044",
+    fullName: "Deepa Krishnan",
+    department: "Tool and Die",
+    passOutYear: "2016",
+  }]);
+  gw.webRegistrationsByUserId.set("u-can-web", {
+    source: "website",
+    registrationId: "web-can-1",
+    registrationCode: null,
+    userId: "u-can-web",
+    alumniId: "DTEAA-2016-0044",
+    registrantType: "matched_alumni",
+    fullName: "Deepa Krishnan",
+    department: "Tool and Die",
+    passOutYear: "2016",
+    phoneE164: phone,
+    attendanceStatus: "attending_without_family",
+    familyMemberCount: 0,
+    totalParticipants: 1,
+    tshirtSize: "S",
+    registrationStatus: "confirmed",
+    rowVersion: 2,
+    createdAt: "2026-12-16T08:00:00.000Z",
+    updatedAt: "2026-12-16T08:00:00.000Z",
+  });
+
+  // 1. Cancelled WA + active website registration -> skips cancelled WA, verifies year, edits website reg
+  const d = new ConversationDriver("en", gw, phone);
+  const challenge = await d.sendButton(INTERACTIVE_IDS.EVENT_STATUS);
+  assert(
+    d.claim.currentStep === "am27_manage_verify_alumni" &&
+      !challenge.body.includes("cancelled") &&
+      !challenge.body.includes("Deepa"),
+    "Must challenge year rather than showing cancelled WA notice when active profile matches",
+  );
+  const menu = await d.send("2016");
+  assert(
+    menu.includes("Website") && menu.includes("DTEAA-2016-0044"),
+    "Must load existing website registration",
+  );
+  await d.sendButton(INTERACTIVE_IDS.EDIT_REGISTRATION);
+  await d.sendList(INTERACTIVE_IDS.EDIT_FIELD_TSHIRT);
+  await d.sendList(INTERACTIVE_IDS.TSHIRT_L);
+  const saved = await d.sendButton(INTERACTIVE_IDS.CONFIRM_EDIT);
+  assert(
+    saved.body.includes("Website") &&
+      gw.webRegistrationsByUserId.get("u-can-web")?.tshirtSize === "L" &&
+      gw.webRegistrationsByUserId.get("u-can-web")?.rowVersion === 3 &&
+      gw.waCancelledPhones.has(phone) &&
+      gw.createdInputs.length === 0,
+    "Website edit must leave cancelled WA state untouched and create zero duplicates",
+  );
+
+  // 2. Cancelled WA + newer confirmed WA -> returns ONLY the confirmed WA registration
+  gw.existingByPhone.set(phone, {
+    id: "wa-new-1",
+    registrationCode: "AM27-WA-NEW001",
+    registrantType: "matched_alumni",
+    matchedAlumniId: "DTEAA-2016-0044",
+    fullName: "Deepa Krishnan",
+    department: "Tool and Die",
+    passOutYear: "2016",
+    phoneE164: phone,
+    attendanceStatus: "attending_without_family",
+    familyMemberCount: 0,
+    totalParticipants: 1,
+    tshirtSize: "M",
+    createdAt: "2026-12-28T10:00:00.000Z",
+  });
+  const dNewWa = new ConversationDriver("en", gw, phone);
+  const newWaMenu = await dNewWa.sendButton(INTERACTIVE_IDS.EVENT_STATUS);
+  assert(
+    newWaMenu.body.includes("WhatsApp") && newWaMenu.body.includes("AM27-WA-NEW001"),
+    "Newer confirmed WA registration must take precedence over cancelled WA row",
+  );
+
+  // 3. Cancelled WA + active alumni profile with NO website registration -> reports no registration after verify
+  const noWebPhone = "+919876592101";
+  gw.waCancelledPhones.add(noWebPhone);
+  gw.alumniByPhone.set(noWebPhone, [{
+    userId: "u-can-noweb",
+    alumniId: "DTEAA-2017-0011",
+    fullName: "No Web User",
+    department: "Tool and Die",
+    passOutYear: "2017",
+  }]);
+  const dNoWeb = new ConversationDriver("en", gw, noWebPhone);
+  await dNoWeb.sendButton(INTERACTIVE_IDS.EVENT_STATUS);
+  const noWebResult = await dNoWeb.send("2017");
+  assert(
+    noWebResult.includes("No ALUMNI MEET 2027 registration was found"),
+    "Cancelled WA + alumni without web reg must report no active registration after verify",
   );
 });

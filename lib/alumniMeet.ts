@@ -3,15 +3,21 @@
 import { useCallback, useEffect, useState } from 'react';
 import { supabase } from './supabaseClient';
 import {
+  CONCURRENCY_CONFLICT_MESSAGE,
+  ConcurrencyConflictError,
   MAX_FAMILY_MEMBERS,
   TSHIRT_SIZES,
+  computeTotalAttendees,
   getAttendanceStats,
   getCombinedAttendanceStats,
+  isConcurrencyConflictError,
+  saveEventRegistrationWithClient,
   toSafeCell,
   type AlumniEventRegistration,
   type AttendanceStats,
   type AttendanceStatus,
   type CombinedAttendanceStats,
+  type EventRegistrationsTableClient,
   type TshirtSize,
   type WhatsAppEventRegistration,
   type WhatsAppMatchStatus,
@@ -21,10 +27,13 @@ import {
 } from './alumniMeetStats';
 
 export {
+  CONCURRENCY_CONFLICT_MESSAGE,
+  ConcurrencyConflictError,
   MAX_FAMILY_MEMBERS,
   TSHIRT_SIZES,
   getAttendanceStats,
   getCombinedAttendanceStats,
+  isConcurrencyConflictError,
   toSafeCell,
   type AlumniEventRegistration,
   type AttendanceStats,
@@ -65,31 +74,9 @@ const REGISTRATION_COLUMNS =
 const WHATSAPP_REGISTRATION_COLUMNS =
   'id, event_id, conversation_id, phone_e164, registrant_type, matched_user_id, matched_alumni_id, match_status, full_name, department, pass_out_year, attendance_status, family_member_count, total_participants, tshirt_size, registration_status, registration_code, preferred_language, row_version, created_at, updated_at';
 
-export const CONCURRENCY_CONFLICT_MESSAGE =
-  'Your registration was updated elsewhere (for example, via WhatsApp). Please reload to review the latest details before saving.';
-
-export class ConcurrencyConflictError extends Error {
-  readonly isConcurrencyConflict = true;
-
-  constructor(message = CONCURRENCY_CONFLICT_MESSAGE) {
-    super(message);
-    this.name = 'ConcurrencyConflictError';
-  }
-}
-
-export const isConcurrencyConflictError = (err: unknown): boolean =>
-  err instanceof ConcurrencyConflictError ||
-  (typeof err === 'object' &&
-    err !== null &&
-    'isConcurrencyConflict' in err &&
-    (err as { isConcurrencyConflict?: unknown }).isConcurrencyConflict === true);
-
 // --- Rules -----------------------------------------------------------------
 
-export const getTotalAttendees = (status: AttendanceStatus, familyMembers: number): number => {
-  if (status === 'not_attending') return 0;
-  return status === 'attending_with_family' ? 1 + familyMembers : 1;
-};
+export const getTotalAttendees = computeTotalAttendees;
 
 /** Returns the family member count, or null if the text is not a valid count. */
 export const parseFamilyCount = (value: string): number | null => {
@@ -172,46 +159,19 @@ export const saveRegistration = async (
   familyMembers: number,
   tshirtSize: TshirtSize | null,
   existingRegistration?: Pick<AlumniEventRegistration, 'id' | 'row_version'> | null,
-): Promise<AlumniEventRegistration> => {
-  const payload = {
-    attendance_status: status,
-    attending: status !== 'not_attending',
-    family_member_count: familyMembers,
-    total_participants: getTotalAttendees(status, familyMembers),
-    tshirt_size: status === 'not_attending' ? null : tshirtSize,
-  };
-
-  if (existingRegistration?.id && typeof existingRegistration.row_version === 'number') {
-    const { data, error } = await supabase
-      .from('event_registrations')
-      .update(payload)
-      .eq('id', existingRegistration.id)
-      .eq('user_id', userId)
-      .eq('event_id', ALUMNI_MEET_SLUG)
-      .eq('row_version', existingRegistration.row_version)
-      .select(REGISTRATION_COLUMNS)
-      .maybeSingle();
-    if (error) throw toUserError(error, 'Could not save your registration. Please try again.');
-    if (!data) throw new ConcurrencyConflictError();
-    return data as AlumniEventRegistration;
-  }
-
-  const { data, error } = await supabase
-    .from('event_registrations')
-    .upsert(
-      {
-        user_id: userId,
-        alumni_id: alumniId,
-        event_id: ALUMNI_MEET_SLUG,
-        ...payload,
-      },
-      { onConflict: 'user_id,event_id' },
-    )
-    .select(REGISTRATION_COLUMNS)
-    .single();
-  if (error) throw toUserError(error, 'Could not save your registration. Please try again.');
-  return data as AlumniEventRegistration;
-};
+): Promise<AlumniEventRegistration> =>
+  saveEventRegistrationWithClient({
+    table: supabase.from('event_registrations') as unknown as EventRegistrationsTableClient<AlumniEventRegistration>,
+    eventSlug: ALUMNI_MEET_SLUG,
+    columns: REGISTRATION_COLUMNS,
+    userId,
+    alumniId,
+    status,
+    familyMembers,
+    tshirtSize,
+    existingRegistration,
+    toError: toUserError,
+  });
 
 /** Admin only: RLS returns other members' rows only to administrators. */
 export const fetchAllRegistrations = async (): Promise<AlumniEventRegistration[]> => {

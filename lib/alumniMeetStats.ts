@@ -114,6 +114,140 @@ const emptyTshirtCounts = (): Record<TshirtSize, number> =>
 export const toSafeCell = (value: string): string =>
   (/^\s*[=+\-@\t\r]/.test(value) ? `'${value}` : value);
 
+export const CONCURRENCY_CONFLICT_MESSAGE =
+  'Your registration was updated elsewhere (for example, via WhatsApp). Please reload to review the latest details before saving.';
+
+export class ConcurrencyConflictError extends Error {
+  readonly isConcurrencyConflict = true;
+
+  constructor(message = CONCURRENCY_CONFLICT_MESSAGE) {
+    super(message);
+    this.name = 'ConcurrencyConflictError';
+  }
+}
+
+export const isConcurrencyConflictError = (err: unknown): boolean =>
+  err instanceof ConcurrencyConflictError ||
+  (typeof err === 'object' &&
+    err !== null &&
+    'isConcurrencyConflict' in err &&
+    (err as { isConcurrencyConflict?: unknown }).isConcurrencyConflict === true);
+
+export type RegistrationWriteError = { code?: string; message?: string };
+
+export interface EventRegistrationsQueryResult<T> {
+  data: T | null;
+  error: RegistrationWriteError | null;
+}
+
+export interface EventRegistrationsTableClient<T = AlumniEventRegistration> {
+  update(payload: Record<string, unknown>): {
+    eq(column: string, value: string | number): {
+      eq(column: string, value: string | number): {
+        eq(column: string, value: string | number): {
+          eq(column: string, value: string | number): {
+            select(columns: string): {
+              maybeSingle(): Promise<EventRegistrationsQueryResult<T>>;
+            };
+          };
+        };
+      };
+    };
+  };
+  upsert(
+    payload: Record<string, unknown>,
+    options: { onConflict: string },
+  ): {
+    select(columns: string): {
+      single(): Promise<EventRegistrationsQueryResult<T>>;
+    };
+  };
+}
+
+export const computeTotalAttendees = (
+  status: AttendanceStatus,
+  familyMembers: number,
+): number => {
+  if (status === 'not_attending') return 0;
+  return status === 'attending_with_family' ? 1 + familyMembers : 1;
+};
+
+/**
+ * Source-safe website registration write helper with optimistic concurrency.
+ * Kept pure (no Supabase/Vite imports) so it can be unit-tested directly under Deno/Node.
+ */
+export const saveEventRegistrationWithClient = async (params: {
+  table: EventRegistrationsTableClient<AlumniEventRegistration>;
+  eventSlug: string;
+  columns: string;
+  userId: string;
+  alumniId: string;
+  status: AttendanceStatus;
+  familyMembers: number;
+  tshirtSize: TshirtSize | null;
+  existingRegistration?: Pick<AlumniEventRegistration, 'id' | 'row_version'> | null;
+  toError: (error: RegistrationWriteError, fallback: string) => Error;
+}): Promise<AlumniEventRegistration> => {
+  const {
+    table,
+    eventSlug,
+    columns,
+    userId,
+    alumniId,
+    status,
+    familyMembers,
+    tshirtSize,
+    existingRegistration,
+    toError,
+  } = params;
+
+  const payload = {
+    attendance_status: status,
+    attending: status !== 'not_attending',
+    family_member_count: familyMembers,
+    total_participants: computeTotalAttendees(status, familyMembers),
+    tshirt_size: status === 'not_attending' ? null : tshirtSize,
+  };
+
+  if (existingRegistration?.id && typeof existingRegistration.row_version === 'number') {
+    const { data, error } = await table
+      .update(payload)
+      .eq('id', existingRegistration.id)
+      .eq('user_id', userId)
+      .eq('event_id', eventSlug)
+      .eq('row_version', existingRegistration.row_version)
+      .select(columns)
+      .maybeSingle();
+    if (error) {
+      throw toError(error, 'Could not save your registration. Please try again.');
+    }
+    if (!data) {
+      throw new ConcurrencyConflictError();
+    }
+    return data;
+  }
+
+  const { data, error } = await table
+    .upsert(
+      {
+        user_id: userId,
+        alumni_id: alumniId,
+        event_id: eventSlug,
+        ...payload,
+      },
+      { onConflict: 'user_id,event_id' },
+    )
+    .select(columns)
+    .single();
+  if (error || !data) {
+    throw toError(
+      error || { message: 'Empty registration result' },
+      'Could not save your registration. Please try again.',
+    );
+  }
+  return data;
+};
+
 export const getAttendanceStats = (
   registrations: AlumniEventRegistration[],
 ): AttendanceStats => {

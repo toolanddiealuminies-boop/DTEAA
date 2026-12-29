@@ -130,6 +130,7 @@ export type CreateWhatsAppRegistrationResult = {
 export type UnifiedLookupStatus =
   | "found_whatsapp"
   | "web_verification_required"
+  | "verification_unavailable"
   | "ambiguous_phone_match"
   | "cancelled_whatsapp"
   | "not_found";
@@ -983,6 +984,19 @@ function unauthorizedEditNotice(locale: Locale): string {
     : "This WhatsApp number is not authorized to access or edit that registration.";
 }
 
+function verificationUnavailableStatusMessage(locale: Locale): string {
+  if (locale === "ta") {
+    return [
+      "உங்கள் முன்னாள் மாணவர் சுயவிவரத்தில் தேர்ச்சி ஆண்டு முழுமையாக இல்லாததால் WhatsApp வழியாகச் சரிபார்க்க முடியவில்லை.",
+      "உங்கள் ALUMNI MEET 2027 பதிவைப் பார்க்க அல்லது மாற்ற DTEAA இணையதளத்தில் உள்நுழையவும் அல்லது சங்க நிர்வாகியைத் தொடர்புகொள்ளவும்.",
+    ].join("\n");
+  }
+  return [
+    "We could not verify your alumni profile via WhatsApp because your Year of Passing is missing or incomplete.",
+    "Please sign in to the DTEAA website to view or update your ALUMNI MEET 2027 registration, or contact DTEAA organizers for assistance.",
+  ].join("\n");
+}
+
 async function refreshManagedRegistration(
   draft: ManageFlowDraft,
   phoneE164: string,
@@ -1021,6 +1035,12 @@ async function refreshManagedRegistration(
     phoneE164,
   );
   if (lookup.lookupStatus === "found_whatsapp" && lookup.registration) {
+    if (
+      draft.registrationId &&
+      lookup.registration.registrationId !== draft.registrationId
+    ) {
+      return { ok: false, reason: "cancelled" };
+    }
     return {
       ok: true,
       draft: manageDraftFromRecord(lookup.registration, eventMeta),
@@ -1098,6 +1118,16 @@ async function startRegistrationManagement(
   if (lookup.lookupStatus === "ambiguous_phone_match") {
     return toOutput(
       buildMainMenuNavMessage(locale, ambiguousPhoneStatusMessage(locale)),
+      clearFlowChanges("main_menu"),
+    );
+  }
+
+  if (lookup.lookupStatus === "verification_unavailable") {
+    return toOutput(
+      buildMainMenuNavMessage(
+        locale,
+        verificationUnavailableStatusMessage(locale),
+      ),
       clearFlowChanges("main_menu"),
     );
   }

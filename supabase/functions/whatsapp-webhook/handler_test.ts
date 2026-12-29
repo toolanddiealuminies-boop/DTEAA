@@ -2,6 +2,7 @@ import {
   bytesToHex,
   calculateBackoffSeconds,
   isValidDeliveryStatusTransition,
+  parsePassOutYear,
   unsupportedMessageReply,
   type AttendanceStatus,
   type DeliveryStatus,
@@ -869,7 +870,10 @@ class InMemoryWhatsAppStore implements WhatsAppStore {
     }
 
     const existingPhone = this.whatsappRegistrations.find(
-      (r) => r.eventSlug === input.eventSlug && r.phoneE164 === input.phoneE164,
+      (r) =>
+        r.eventSlug === input.eventSlug &&
+        r.phoneE164 === input.phoneE164 &&
+        r.registrationStatus === "confirmed",
     );
     if (existingPhone) {
       const isIdempotentRetry =
@@ -907,7 +911,10 @@ class InMemoryWhatsAppStore implements WhatsAppStore {
         };
       }
       const existingUser = this.whatsappRegistrations.find(
-        (r) => r.eventSlug === input.eventSlug && r.matchedUserId === input.matchedUserId,
+        (r) =>
+          r.eventSlug === input.eventSlug &&
+          r.matchedUserId === input.matchedUserId &&
+          r.registrationStatus === "confirmed",
       );
       if (existingUser) {
         return {
@@ -1020,13 +1027,23 @@ class InMemoryWhatsAppStore implements WhatsAppStore {
         candidatePassOutYear: null,
       };
     }
-    if (matches.length === 1 && matches[0].passOutYear) {
+    if (matches.length === 1) {
+      const validYear = parsePassOutYear(matches[0].passOutYear);
+      if (!validYear) {
+        return {
+          lookupStatus: "verification_unavailable",
+          registration: null,
+          alumniMatchCount: 1,
+          candidateUserId: null,
+          candidatePassOutYear: null,
+        };
+      }
       return {
         lookupStatus: "web_verification_required",
         registration: null,
         alumniMatchCount: 1,
         candidateUserId: matches[0].userId,
-        candidatePassOutYear: matches[0].passOutYear,
+        candidatePassOutYear: validYear,
       };
     }
 
@@ -3158,6 +3175,75 @@ Deno.test("createSupabaseWhatsAppStore maps registration management RPCs safely"
       rpcCalls.length === 3,
     "Update RPC mapping mismatch",
   );
+
+  // Verify exact RPC parameter names match SQL migration signatures
+  assert(
+    JSON.stringify(Object.keys(rpcCalls[0].params).sort()) ===
+      JSON.stringify(["p_event_slug", "p_phone_e164"]),
+    "lookup_whatsapp_registration_status args mismatch",
+  );
+  assert(
+    JSON.stringify(Object.keys(rpcCalls[1].params).sort()) ===
+      JSON.stringify(["p_event_slug", "p_phone_e164", "p_user_id"]),
+    "get_verified_web_registration_for_whatsapp args mismatch",
+  );
+  assert(
+    JSON.stringify(Object.keys(rpcCalls[2].params).sort()) ===
+      JSON.stringify([
+        "p_attendance_status",
+        "p_conversation_id",
+        "p_event_slug",
+        "p_expected_row_version",
+        "p_family_member_count",
+        "p_phone_e164",
+        "p_registration_id",
+        "p_registration_source",
+        "p_tshirt_size",
+        "p_verified_user_id",
+      ]),
+    "update_event_registration_from_whatsapp args mismatch",
+  );
+
+  // Verify verification_unavailable maps cleanly
+  const unavailStore = createSupabaseWhatsAppStore({
+    rpc() {
+      return Promise.resolve({
+        data: [{
+          lookup_status: "verification_unavailable",
+          registration_source: null,
+          registration_id: null,
+          registration_code: null,
+          user_id: null,
+          alumni_id: null,
+          registrant_type: null,
+          full_name: null,
+          department: null,
+          pass_out_year: null,
+          phone_e164: null,
+          attendance_status: null,
+          family_member_count: null,
+          total_participants: null,
+          tshirt_size: null,
+          registration_status: null,
+          row_version: null,
+          created_at: null,
+          updated_at: null,
+          alumni_match_count: 1,
+          candidate_user_id: null,
+          candidate_pass_out_year: null,
+        }],
+        error: null,
+      });
+    },
+  } as unknown as SupabaseClient);
+  const unavail = await unavailStore.lookupRegistrationStatus("alumni-meet-2027", "+919876591001");
+  assert(
+    unavail.lookupStatus === "verification_unavailable" &&
+      unavail.registration === null &&
+      unavail.alumniMatchCount === 1 &&
+      unavail.candidateUserId === null,
+    "verification_unavailable mapping mismatch",
+  );
 });
 
 Deno.test("webhook e2e: website registration lookup, edit, concurrent conflict, and zero duplicates", async () => {
@@ -3296,5 +3382,179 @@ Deno.test("webhook e2e: website registration lookup, edit, concurrent conflict, 
     conflict.body.includes("updated elsewhere") &&
       store.webRegistrations.get("u-e2e-web")?.tshirtSize === "XL",
     "Expected safe conflict handling preserving concurrent website edit",
+  );
+});
+
+Deno.test("webhook e2e: blank pass_out_year and cancelled WA + existing website registration", async () => {
+  const store = new InMemoryWhatsAppStore();
+  const sender = new RecordingSender();
+  const { handler } = makeHarness({ store, sender });
+
+  const sendMsg = async (msg: Record<string, unknown>) => {
+    const res = await handler(await signedPost(makeMessagePayload(msg)));
+    assert(res.status === 200, `Expected 200 for ${String(msg.id)}`);
+    return sender.sent[sender.sent.length - 1];
+  };
+
+  // 1. Blank pass_out_year profile with active website registration
+  const missingPhone = "919876599010";
+  store.alumniProfiles.push({
+    userId: "u-blank-yr",
+    alumniId: "DTEAA-0000-0010",
+    fullName: "Hidden Blank Year",
+    department: "Tool and Die",
+    passOutYear: "   ",
+    phoneE164: `+${missingPhone}`,
+    status: "verified",
+  });
+  store.webRegisteredUserIds.add("u-blank-yr");
+  store.webRegistrations.set("u-blank-yr", {
+    source: "website",
+    registrationId: "web-blank-1",
+    registrationCode: null,
+    userId: "u-blank-yr",
+    alumniId: "DTEAA-0000-0010",
+    registrantType: "matched_alumni",
+    fullName: "Hidden Blank Year",
+    department: "Tool and Die",
+    passOutYear: "",
+    phoneE164: `+${missingPhone}`,
+    attendanceStatus: "attending_without_family",
+    familyMemberCount: 0,
+    totalParticipants: 1,
+    tshirtSize: "M",
+    registrationStatus: "confirmed",
+    rowVersion: 1,
+    createdAt: "2026-12-16T08:00:00.000Z",
+    updatedAt: "2026-12-16T08:00:00.000Z",
+  });
+
+  await sendMsg({ id: "by.1", from: missingPhone, type: "text", text: { body: "Hi" } });
+  await sendMsg({
+    id: "by.2",
+    from: missingPhone,
+    type: "interactive",
+    interactive: { type: "button_reply", button_reply: { id: INTERACTIVE_IDS.LANG_EN, title: "English" } },
+  });
+  const byReply = await sendMsg({
+    id: "by.3",
+    from: missingPhone,
+    type: "interactive",
+    interactive: { type: "button_reply", button_reply: { id: INTERACTIVE_IDS.EVENT_STATUS, title: "View My Registration" } },
+  });
+  assert(
+    byReply.body.includes("Year of Passing is missing or incomplete") &&
+      !byReply.body.includes("No ALUMNI MEET 2027 registration was found") &&
+      !byReply.body.includes("Hidden Blank Year"),
+    "Blank pass_out_year must return verification_unavailable without PII leak",
+  );
+
+  // 2. Cancelled WA registration + existing active website registration
+  const canPhone = "919876599020";
+  store.alumniProfiles.push({
+    userId: "u-can-e2e",
+    alumniId: "DTEAA-2016-0202",
+    fullName: "Arul Moorthy",
+    department: "Tool and Die",
+    passOutYear: "2016",
+    phoneE164: `+${canPhone}`,
+    status: "verified",
+  });
+  store.whatsappRegistrations.push({
+    id: "wa-cancelled-1",
+    eventSlug: "alumni-meet-2027",
+    registrationCode: "AM27-WA-CAN01",
+    registrantType: "matched_alumni",
+    matchedUserId: "u-can-e2e",
+    matchedAlumniId: "DTEAA-2016-0202",
+    matchStatus: "phone_and_year_matched",
+    fullName: "Arul Moorthy",
+    department: "Tool and Die",
+    passOutYear: "2016",
+    phoneE164: `+${canPhone}`,
+    attendanceStatus: "attending_without_family",
+    familyMemberCount: 0,
+    totalParticipants: 1,
+    tshirtSize: "S",
+    preferredLanguage: "en",
+    sourceInboundMessageId: null,
+    registrationStatus: "cancelled",
+    rowVersion: 2,
+    createdAt: "2026-12-20T08:00:00.000Z",
+    updatedAt: "2026-12-21T08:00:00.000Z",
+  });
+  store.webRegistrations.set("u-can-e2e", {
+    source: "website",
+    registrationId: "web-can-e2e",
+    registrationCode: null,
+    userId: "u-can-e2e",
+    alumniId: "DTEAA-2016-0202",
+    registrantType: "matched_alumni",
+    fullName: "Arul Moorthy",
+    department: "Tool and Die",
+    passOutYear: "2016",
+    phoneE164: `+${canPhone}`,
+    attendanceStatus: "attending_without_family",
+    familyMemberCount: 0,
+    totalParticipants: 1,
+    tshirtSize: "M",
+    registrationStatus: "confirmed",
+    rowVersion: 1,
+    createdAt: "2026-12-22T08:00:00.000Z",
+    updatedAt: "2026-12-22T08:00:00.000Z",
+  });
+
+  await sendMsg({ id: "cw.1", from: canPhone, type: "text", text: { body: "Hi" } });
+  await sendMsg({
+    id: "cw.2",
+    from: canPhone,
+    type: "interactive",
+    interactive: { type: "button_reply", button_reply: { id: INTERACTIVE_IDS.LANG_EN, title: "English" } },
+  });
+  const cwChal = await sendMsg({
+    id: "cw.3",
+    from: canPhone,
+    type: "interactive",
+    interactive: { type: "button_reply", button_reply: { id: INTERACTIVE_IDS.EVENT_STATUS, title: "View My Registration" } },
+  });
+  assert(
+    !cwChal.body.includes("AM27-WA-CAN01") && !cwChal.body.includes("Arul Moorthy"),
+    "Must not reveal cancelled WA or web profile before verify",
+  );
+  const cwMenu = await sendMsg({ id: "cw.4", from: canPhone, type: "text", text: { body: "2016" } });
+  assert(
+    cwMenu.body.includes("Website") && cwMenu.body.includes("DTEAA-2016-0202"),
+    "Must load active website registration instead of cancelled WA row",
+  );
+  await sendMsg({
+    id: "cw.5",
+    from: canPhone,
+    type: "interactive",
+    interactive: { type: "button_reply", button_reply: { id: INTERACTIVE_IDS.EDIT_REGISTRATION, title: "Edit Registration" } },
+  });
+  await sendMsg({
+    id: "cw.6",
+    from: canPhone,
+    type: "interactive",
+    interactive: { type: "list_reply", list_reply: { id: INTERACTIVE_IDS.EDIT_FIELD_TSHIRT, title: "T-Shirt Size" } },
+  });
+  await sendMsg({
+    id: "cw.7",
+    from: canPhone,
+    type: "interactive",
+    interactive: { type: "list_reply", list_reply: { id: INTERACTIVE_IDS.TSHIRT_XXL, title: "XXL" } },
+  });
+  const cwSaved = await sendMsg({
+    id: "cw.8",
+    from: canPhone,
+    type: "interactive",
+    interactive: { type: "button_reply", button_reply: { id: INTERACTIVE_IDS.CONFIRM_EDIT, title: "Confirm & Save" } },
+  });
+  assert(
+    cwSaved.body.includes("Website") &&
+      store.webRegistrations.get("u-can-e2e")?.tshirtSize === "XXL" &&
+      store.whatsappRegistrations[0].registrationStatus === "cancelled" &&
+      store.whatsappRegistrations[0].tshirtSize === "S",
+    "Must update website registration only while leaving cancelled WA row untouched",
   );
 });

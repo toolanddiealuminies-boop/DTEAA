@@ -19,6 +19,13 @@ import {
   sanitizeTextInput,
   verifyMetaSignature,
 } from "./helpers.ts";
+import {
+  CONCURRENCY_CONFLICT_MESSAGE,
+  isConcurrencyConflictError,
+  saveEventRegistrationWithClient,
+  type AlumniEventRegistration,
+  type EventRegistrationsTableClient,
+} from "../../../lib/alumniMeetStats.ts";
 
 async function signBytes(bytes: Uint8Array, secret: string): Promise<string> {
   const key = await crypto.subtle.importKey(
@@ -449,6 +456,14 @@ Deno.test("Registration management migration enforces zero backslashes, SECURITY
     "'unauthorized'::TEXT",
     "'ambiguous_phone_match'::TEXT",
     "'web_verification_required'::TEXT",
+    "'verification_unavailable'::TEXT",
+    "IF TG_OP = 'UPDATE' THEN",
+    "AND attendance_status IN ('attending_without_family', 'attending_with_family')",
+    "has_function_privilege('service_role'",
+    "has_function_privilege('anon'",
+    "has_function_privilege('authenticated'",
+    "Expected exactly 1 bump_event_registrations_row_version trigger",
+    "Expected exactly 1 touch_event_whatsapp_registrations_updated_at trigger",
   ]) {
     if (!sql.includes(required)) {
       throw new Error(`Registration management migration missing requirement: ${required}`);
@@ -465,5 +480,201 @@ Deno.test("Registration management migration enforces zero backslashes, SECURITY
     if (!sql.includes(`GRANT EXECUTE ON FUNCTION public.${fn} TO service_role;`)) {
       throw new Error(`Missing GRANT EXECUTE statement for ${fn}`);
     }
+  }
+});
+
+Deno.test("saveEventRegistrationWithClient enforces optimistic concurrency and RLS zero-row safety", async () => {
+  const rows = new Map<string, AlumniEventRegistration>();
+  let authUid = "user-owner";
+  let simulateError: { code?: string; message?: string } | null = null;
+  let lastOp: "update" | "upsert" | null = null;
+
+  const makeTable = (): EventRegistrationsTableClient<AlumniEventRegistration> => ({
+    update(payload) {
+      lastOp = "update";
+      const filters: Record<string, string | number> = {};
+      const builder = {
+        eq(column: string, value: string | number) {
+          filters[column] = value;
+          return builder;
+        },
+        select(_columns: string) {
+          return {
+            async maybeSingle() {
+              if (simulateError) return { data: null, error: simulateError };
+              const targetId = String(filters.id ?? "");
+              const existing = rows.get(targetId);
+              if (
+                !existing ||
+                existing.user_id !== authUid || // Simulates RLS USING (auth.uid() = user_id)
+                existing.user_id !== filters.user_id ||
+                filters.event_id !== "alumni-meet-2027" ||
+                existing.row_version !== filters.row_version
+              ) {
+                return { data: null, error: null };
+              }
+              const updated: AlumniEventRegistration = {
+                ...existing,
+                attendance_status: payload.attendance_status as AlumniEventRegistration["attendance_status"],
+                family_member_count: payload.family_member_count as number,
+                total_participants: payload.total_participants as number,
+                tshirt_size: payload.tshirt_size as AlumniEventRegistration["tshirt_size"],
+                row_version: (existing.row_version ?? 1) + 1,
+                updated_at: "2026-12-29T03:00:00.000Z",
+              };
+              rows.set(targetId, updated);
+              return { data: updated, error: null };
+            },
+          };
+        },
+      };
+      return builder as unknown as ReturnType<EventRegistrationsTableClient<AlumniEventRegistration>["update"]>;
+    },
+    upsert(payload, _options) {
+      lastOp = "upsert";
+      return {
+        select(_columns: string) {
+          return {
+            async single() {
+              if (simulateError) return { data: null, error: simulateError };
+              const created: AlumniEventRegistration = {
+                id: "reg-new",
+                user_id: payload.user_id as string,
+                alumni_id: payload.alumni_id as string,
+                attendance_status: payload.attendance_status as AlumniEventRegistration["attendance_status"],
+                family_member_count: payload.family_member_count as number,
+                total_participants: payload.total_participants as number,
+                tshirt_size: payload.tshirt_size as AlumniEventRegistration["tshirt_size"],
+                row_version: 1,
+                created_at: "2026-12-29T01:00:00.000Z",
+                updated_at: "2026-12-29T01:00:00.000Z",
+              };
+              rows.set(created.id, created);
+              return { data: created, error: null };
+            },
+          };
+        },
+      };
+    },
+  });
+
+  const toUserErr = (error: { code?: string; message?: string }, fallback: string) =>
+    error.code === "P0001" && error.message ? new Error(error.message) : new Error(fallback);
+
+  // 1. First-time registration uses upsert
+  const created = await saveEventRegistrationWithClient({
+    table: makeTable(),
+    eventSlug: "alumni-meet-2027",
+    columns: "id,row_version",
+    userId: "user-owner",
+    alumniId: "DTEAA-2015-0001",
+    status: "attending_without_family",
+    familyMembers: 0,
+    tshirtSize: "M",
+    existingRegistration: null,
+    toError: toUserErr,
+  });
+  if (lastOp !== "upsert" || created.row_version !== 1) {
+    throw new Error("Expected upsert with row_version 1");
+  }
+
+  // 2. Authorized update with matching row_version succeeds and bumps row_version to 2
+  const updated = await saveEventRegistrationWithClient({
+    table: makeTable(),
+    eventSlug: "alumni-meet-2027",
+    columns: "id,row_version",
+    userId: "user-owner",
+    alumniId: "DTEAA-2015-0001",
+    status: "attending_with_family",
+    familyMembers: 2,
+    tshirtSize: "L",
+    existingRegistration: { id: created.id, row_version: 1 },
+    toError: toUserErr,
+  });
+  if (lastOp !== "update" || updated.row_version !== 2 || updated.total_participants !== 3) {
+    throw new Error("Expected update to bump row_version to 2 and total to 3");
+  }
+
+  // 3. Stale row_version (concurrent WhatsApp edit) returns 0 rows -> ConcurrencyConflictError
+  let staleErr: unknown = null;
+  try {
+    await saveEventRegistrationWithClient({
+      table: makeTable(),
+      eventSlug: "alumni-meet-2027",
+      columns: "id,row_version",
+      userId: "user-owner",
+      alumniId: "DTEAA-2015-0001",
+      status: "attending_without_family",
+      familyMembers: 0,
+      tshirtSize: "XL",
+      existingRegistration: { id: created.id, row_version: 1 },
+      toError: toUserErr,
+    });
+  } catch (err) {
+    staleErr = err;
+  }
+  if (
+    !isConcurrencyConflictError(staleErr) ||
+    !(staleErr instanceof Error) ||
+    staleErr.message !== CONCURRENCY_CONFLICT_MESSAGE
+  ) {
+    throw new Error("Expected ConcurrencyConflictError on stale row_version");
+  }
+  if (rows.get(created.id)?.tshirt_size !== "L" || rows.get(created.id)?.row_version !== 2) {
+    throw new Error("Stale update must NOT modify existing row");
+  }
+
+  // 4. RLS denial (different auth.uid()) returns 0 rows -> ConcurrencyConflictError, zero modification
+  authUid = "other-user";
+  let rlsErr: unknown = null;
+  try {
+    await saveEventRegistrationWithClient({
+      table: makeTable(),
+      eventSlug: "alumni-meet-2027",
+      columns: "id,row_version",
+      userId: "user-owner",
+      alumniId: "DTEAA-2015-0001",
+      status: "attending_without_family",
+      familyMembers: 0,
+      tshirtSize: "S",
+      existingRegistration: { id: created.id, row_version: 2 },
+      toError: toUserErr,
+    });
+  } catch (err) {
+    rlsErr = err;
+  }
+  if (!isConcurrencyConflictError(rlsErr) || rows.get(created.id)?.tshirt_size !== "L") {
+    throw new Error("RLS-blocked update must throw safely without modifying row");
+  }
+
+  // 5. Database P0001 rule error is NOT misclassified as concurrency conflict
+  authUid = "user-owner";
+  simulateError = {
+    code: "P0001",
+    message: "The registration deadline has passed. Responses can no longer be changed.",
+  };
+  let ruleErr: unknown = null;
+  try {
+    await saveEventRegistrationWithClient({
+      table: makeTable(),
+      eventSlug: "alumni-meet-2027",
+      columns: "id,row_version",
+      userId: "user-owner",
+      alumniId: "DTEAA-2015-0001",
+      status: "attending_without_family",
+      familyMembers: 0,
+      tshirtSize: "S",
+      existingRegistration: { id: created.id, row_version: 2 },
+      toError: toUserErr,
+    });
+  } catch (err) {
+    ruleErr = err;
+  }
+  if (
+    isConcurrencyConflictError(ruleErr) ||
+    !(ruleErr instanceof Error) ||
+    !ruleErr.message.includes("deadline has passed")
+  ) {
+    throw new Error("P0001 error must surface rule message instead of conflict error");
   }
 });
