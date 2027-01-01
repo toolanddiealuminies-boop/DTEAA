@@ -1,5 +1,5 @@
 // lib/alumniMeetStats.ts
-// Pure types and deduplicated attendance stats helpers for ALUMNI MEET 2027.
+// Pure types and deduplicated attendance stats helpers for Grand Trio Festival & ALUMNI MEET 2027.
 // Kept free of Supabase/Vite imports so it can be unit-tested directly in Node.
 
 export const MAX_FAMILY_MEMBERS = 20;

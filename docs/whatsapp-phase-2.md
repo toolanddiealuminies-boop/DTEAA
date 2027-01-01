@@ -1,10 +1,10 @@
-# DTEAA WhatsApp Chatbot — Phase 2 (ALUMNI MEET 2027 Registration)
+# DTEAA WhatsApp Chatbot — Phase 2 (Grand Trio Festival & ALUMNI MEET 2027 Registration)
 
 > **Status:** Implemented locally and tested with automated tests. **Not yet applied to production.**
 
 ## Scope & Confirmed Product Decisions
 
-- **Exclusive event:** `ALUMNI MEET 2027` (`slug: alumni-meet-2027`), sourced from `public.events` (`date`, `location`, `is_active`, `registration_deadline`).
+- **Exclusive event:** `Grand Trio Festival & ALUMNI MEET 2027` (`slug: alumni-meet-2027`), sourced from `public.events` (`date`, `location`, `is_active`, `registration_deadline`).
 - **Open registration:** Both existing alumni and non-alumni attendees can register. Alumni membership is NOT mandatory.
 - **Profile isolation:** WhatsApp registration never creates or modifies `profiles`, `personal_details`, `contact_details`, or website `event_registrations`.
 - **Family details:** Count only (`1`–`20` accompanying family members, excluding self). No individual guest names or relationships collected.
@@ -77,5 +77,5 @@
    - Wrong year (2x) and `SKIP` (verify zero PII leaked)
    - Duplicate registration attempt & cross-channel web duplicate block
    - View registration (`2`) and language switch (`3`)
-   - Verify rows in Admin Dashboard `ALUMNI MEET 2027` tab (separate tables, deduplicated combined totals, CSV export with Tamil UTF-8 characters).
+   - Verify rows in Admin Dashboard `Grand Trio Festival & ALUMNI MEET 2027` tab (separate tables, deduplicated combined totals, CSV export with Tamil UTF-8 characters).
 6. Merge `feature/whatsapp-chatbot-phase-1` (or Phase 2 branch) to production and deploy the React frontend to Render.

@@ -139,13 +139,14 @@ const SavedRegistration: React.FC<{
 };
 
 const RegistrationFormCard: React.FC<{
+  eventTitle: string;
   userData: UserData;
   sessionEmail?: string;
   registration: AlumniEventRegistration | null;
   onSaved: (registration: AlumniEventRegistration) => void;
   onCancel?: () => void;
   onReload?: () => void;
-}> = ({ userData, sessionEmail, registration, onSaved, onCancel, onReload }) => {
+}> = ({ eventTitle, userData, sessionEmail, registration, onSaved, onCancel, onReload }) => {
   const [status, setStatus] = useState<AttendanceStatus | null>(registration?.attendance_status ?? null);
   const [familyInput, setFamilyInput] = useState(
     registration?.family_member_count ? String(registration.family_member_count) : '',
@@ -244,7 +245,7 @@ const RegistrationFormCard: React.FC<{
         </section>
 
         <fieldset disabled={saving} aria-describedby={statusError ? 'attendance-error' : undefined}>
-          <legend className="text-xl font-bold mb-4">Will you be attending ALUMNI MEET 2027?</legend>
+          <legend className="text-xl font-bold mb-4">Will you be attending {eventTitle}?</legend>
           <div className="space-y-3">
             {(Object.keys(ATTENDANCE_LABELS) as AttendanceStatus[]).map(option => (
               <label
@@ -309,7 +310,7 @@ const RegistrationFormCard: React.FC<{
           >
             <legend className="font-bold mb-1">Your T-shirt size</legend>
             <p id="tshirt-hint" className="text-sm text-light-text-secondary mb-3">
-              Each attending alumnus gets one ALUMNI MEET 2027 T-shirt.
+              Each attending alumnus gets one {eventTitle} T-shirt.
             </p>
             <div className="flex flex-wrap gap-3">
               {TSHIRT_SIZES.map(size => (
@@ -430,6 +431,7 @@ const EventRegistrationPage: React.FC<EventRegistrationPageProps> = ({ userData,
     } else {
       content = (
         <RegistrationFormCard
+          eventTitle={event.title}
           userData={userData}
           sessionEmail={sessionEmail}
           registration={registration}

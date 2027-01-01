@@ -47,9 +47,9 @@ class MockGateway implements RegistrationDataGateway {
   eventStatus: WhatsAppEventStatus = {
     eventFound: true,
     slug: "alumni-meet-2027",
-    title: "ALUMNI MEET 2027",
+    title: "Grand Trio Festival & ALUMNI MEET 2027",
     eventDate: "2027-01-17",
-    location: "Sentha Mahal, Dindigul, Tamil Nadu",
+    location: "Institute of Tool Engineering, Dindigul",
     isActive: true,
     registrationDeadline: "2027-01-16T12:30:00.000Z",
     isOpen: true,
@@ -1114,7 +1114,7 @@ Deno.test("interactive English non-alumni individual flow uses buttons and T-shi
 
   // Not-yet-registered status shows Register + Main Menu buttons
   const noStatus = await d.sendButton(INTERACTIVE_IDS.EVENT_STATUS);
-  assert(noStatus.body.includes("No ALUMNI MEET 2027"), "Expected not-found notice");
+  assert(noStatus.body.includes("No Grand Trio Festival & ALUMNI MEET 2027"), "Expected not-found notice");
   assert(noStatus.type === "interactive" && noStatus.interactive.type === "button", "Expected button follow-up");
 
   // Start registration
@@ -1411,7 +1411,7 @@ Deno.test("Option A: new user REGISTER stores pendingAction and auto-starts EN/T
 
   const startEn = await dEn.sendButton(INTERACTIVE_IDS.LANG_EN);
   assert(dEn.claim.preferredLanguage === "en", "Expected EN language saved");
-  assert(dEn.claim.currentFlow === ALUMNI_MEET_2027_FLOW, "Expected ALUMNI MEET 2027 flow started immediately");
+  assert(dEn.claim.currentFlow === ALUMNI_MEET_2027_FLOW, "Expected Grand Trio Festival & ALUMNI MEET 2027 flow started immediately");
   assert(dEn.claim.currentStep === "am27_collect_name", "Expected name prompt directly without main menu");
   assert(startEn.body.includes("full name"), "Expected English name prompt");
   assert(!startEn.body.includes("View My Registration"), "Must skip main menu");
@@ -2539,7 +2539,7 @@ Deno.test("concurrency conflict, unauthorized/ambiguous phone, cancelled rows, c
   await dNoReg.sendButton(INTERACTIVE_IDS.EVENT_STATUS);
   const noRegOut = await dNoReg.send("2019");
   assert(
-    noRegOut.includes("No ALUMNI MEET 2027 registration was found"),
+    noRegOut.includes("No Grand Trio Festival & ALUMNI MEET 2027 registration was found"),
     "Verified alumnus without registration must see not-found message",
   );
 
@@ -2675,7 +2675,7 @@ Deno.test("missing, blank, or invalid pass_out_year returns verification_unavail
     const outEn = await dEn.sendButton(INTERACTIVE_IDS.EVENT_STATUS);
     assert(
       outEn.body.includes("Year of Passing is missing or incomplete") &&
-        !outEn.body.includes("No ALUMNI MEET 2027 registration was found") &&
+        !outEn.body.includes("No Grand Trio Festival & ALUMNI MEET 2027 registration was found") &&
         !outEn.body.includes("Private Incomplete Profile") &&
         !outEn.body.includes("DTEAA-0000"),
       `EN missing pass_out_year "${badYear}" must show verification_unavailable with zero PII`,
@@ -2788,7 +2788,7 @@ Deno.test("cancelled WhatsApp registration respects lookup precedence with exist
   await dNoWeb.sendButton(INTERACTIVE_IDS.EVENT_STATUS);
   const noWebResult = await dNoWeb.send("2017");
   assert(
-    noWebResult.includes("No ALUMNI MEET 2027 registration was found"),
+    noWebResult.includes("No Grand Trio Festival & ALUMNI MEET 2027 registration was found"),
     "Cancelled WA + alumni without web reg must report no active registration after verify",
   );
 });

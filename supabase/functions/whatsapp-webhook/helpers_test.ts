@@ -58,10 +58,10 @@ Deno.test("E.164 validation rejects malformed numbers", () => {
 });
 
 Deno.test("menus and phase-one responses are localized", () => {
-  if (!mainMenu("en").includes("Register for ALUMNI MEET 2027")) throw new Error("Missing English ALUMNI MEET 2027 menu");
+  if (!mainMenu("en").includes("Register for Grand Trio Festival & ALUMNI MEET 2027")) throw new Error("Missing English Grand Trio Festival & ALUMNI MEET 2027 menu");
   if (!mainMenu("en").includes("View my registration")) throw new Error("Missing English status option");
   if (!mainMenu("en").includes("Change language")) throw new Error("Missing English language option");
-  if (!mainMenu("ta").includes("ALUMNI MEET 2027-க்கு பதிவு செய்ய")) throw new Error("Missing Tamil ALUMNI MEET 2027 menu");
+  if (!mainMenu("ta").includes("Grand Trio Festival & ALUMNI MEET 2027-க்கு பதிவு செய்ய")) throw new Error("Missing Tamil Grand Trio Festival & ALUMNI MEET 2027 menu");
   if (!mainMenu("ta").includes("எனது பதிவை பார்க்க")) throw new Error("Missing Tamil status option");
   if (!mainMenu("ta").includes("மொழியை மாற்ற")) throw new Error("Missing Tamil language option");
   if (!phaseOneOptionReply("en", "1").includes("next phase")) throw new Error("Unexpected English response");

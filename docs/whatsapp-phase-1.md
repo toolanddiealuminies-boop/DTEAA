@@ -22,7 +22,7 @@
 ### Explicitly out of scope
 
 - Alumni registration and identity matching.
-- ALUMNI MEET 2027 registration.
+- Grand Trio Festival & ALUMNI MEET 2027 registration.
 - Profile updates.
 - Volunteer assignment dashboard.
 - Voice messages.

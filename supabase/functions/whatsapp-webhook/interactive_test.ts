@@ -205,7 +205,7 @@ Deno.test("validateInteractivePayload rejects Meta limit violations", () => {
       buttons: [
         {
           type: "reply",
-          reply: { id: "EVENT_REGISTER", title: "Register for ALUMNI MEET 2027" },
+          reply: { id: "EVENT_REGISTER", title: "Register for Grand Trio Festival & ALUMNI MEET 2027" },
         },
       ],
     },

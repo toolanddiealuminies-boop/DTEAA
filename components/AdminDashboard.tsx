@@ -69,7 +69,7 @@ const AdminDashboard: React.FC<Props> = ({ users = [], onVerify, onReject }) => 
           alumniId: user?.alumniId || 'N/A',
           amount: voucher.amount,
           eventId: voucher.event_id,
-          description: voucher.type === 'registration' ? 'Alumni Meet Registration' : isDonation(voucher.event_id) ? 'Alumni Meet 2027 Donation' : 'Event Sponsorship',
+          description: voucher.type === 'registration' ? 'Alumni Meet Registration' : isDonation(voucher.event_id) ? 'Grand Trio Festival & ALUMNI MEET 2027 Donation' : 'Event Sponsorship',
           category: voucher.type,
           status: 'Paid',
           source: 'System'
@@ -86,7 +86,7 @@ const AdminDashboard: React.FC<Props> = ({ users = [], onVerify, onReject }) => 
         alumniId: 'N/A',
         amount: guest.amount,
         eventId: guest.event_id,
-        description: isDonation(guest.event_id) ? 'Alumni Meet 2027 Donation' : 'Guest Sponsorship',
+        description: isDonation(guest.event_id) ? 'Grand Trio Festival & ALUMNI MEET 2027 Donation' : 'Guest Sponsorship',
         category: 'sponsorship',
         status: 'Paid',
         source: 'Guest'
@@ -814,7 +814,7 @@ const AdminDashboard: React.FC<Props> = ({ users = [], onVerify, onReject }) => 
             ${activeView === 'alumni-meet-2027' ? 'bg-primary text-white shadow-md' : 'bg-white dark:bg-dark-card text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 border border-gray-200 dark:border-gray-700'}`}
           >
             <CalendarCheck className="w-4 h-4" />
-            Alumni Meet 2027
+            Grand Trio Festival & ALUMNI MEET 2027
           </button>
         </div>
       </div>

@@ -21,7 +21,7 @@ export interface DonorContact {
 
 /** Sponsorship rows without an event belong to the 2026 meet. */
 export const getContributionEventTitle = (eventId?: string | null): string =>
-  eventId === ALUMNI_MEET_SLUG ? 'Alumni Meet 2027' : 'Alumni Meet 2026';
+  eventId === ALUMNI_MEET_SLUG ? 'Grand Trio Festival & ALUMNI MEET 2027' : 'Alumni Meet 2026';
 
 export const isDonation = (eventId?: string | null): boolean => eventId === ALUMNI_MEET_SLUG;
 

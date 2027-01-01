@@ -551,7 +551,7 @@ export function buildLanguagePromptMessage(options?: {
   }
 
   return makeButtonReply(body, buttons, {
-    footer: "DTEAA ALUMNI MEET 2027",
+    footer: "DTEAA Grand Trio Festival & ALUMNI MEET 2027",
   });
 }
 
@@ -564,10 +564,10 @@ export function buildMainMenuMessage(
       "வணக்கம்! DTEAA WhatsApp உதவியாளருக்கு வரவேற்கிறோம்.",
       "",
       "📅 17 ஜனவரி 2027 (ஞாயிறு)",
-      "📍 Sentha Mahal, Dindigul, Tamil Nadu",
+      "📍 Institute of Tool Engineering, Dindigul",
       "",
       "தொடர கீழே உள்ள விருப்பங்களில் ஒன்றைத் தேர்ந்தெடுக்கவும்:",
-      "• ALUMNI MEET 2027-க்கு பதிவு செய்ய",
+      "• Grand Trio Festival & ALUMNI MEET 2027-க்கு பதிவு செய்ய",
       "• எனது பதிவை பார்க்க",
       "• மொழியை மாற்ற",
     ].join("\n")
@@ -575,10 +575,10 @@ export function buildMainMenuMessage(
       "Vanakkam! Welcome to the DTEAA WhatsApp assistant.",
       "",
       "📅 17 January 2027 (Sunday)",
-      "📍 Sentha Mahal, Dindigul, Tamil Nadu",
+      "📍 Institute of Tool Engineering, Dindigul",
       "",
       "Please choose an option below:",
-      "• Register for ALUMNI MEET 2027",
+      "• Register for Grand Trio Festival & ALUMNI MEET 2027",
       "• View My Registration",
       "• Change Language",
     ].join("\n");
@@ -593,7 +593,7 @@ export function buildMainMenuMessage(
       replyButton(INTERACTIVE_IDS.CHANGE_LANGUAGE, LABELS.changeLang(locale)),
     ],
     {
-      header: "ALUMNI MEET 2027",
+      header: "Grand Trio Festival & ALUMNI MEET 2027",
       footer: locale === "ta"
         ? "MENU எனவும் எப்போதும் அனுப்பலாம்"
         : "You can also type MENU anytime",
@@ -682,8 +682,8 @@ export function buildAttendanceMessage(
   options?: FlowCancelOptions,
 ): OutboundReply {
   const coreBody = locale === "ta"
-    ? "ALUMNI MEET 2027-ல் நீங்கள் எவ்வாறு கலந்துகொள்ள உள்ளீர்கள்?"
-    : "How will you be attending ALUMNI MEET 2027?";
+    ? "Grand Trio Festival & ALUMNI MEET 2027-ல் நீங்கள் எவ்வாறு கலந்துகொள்ள உள்ளீர்கள்?"
+    : "How will you be attending Grand Trio Festival & ALUMNI MEET 2027?";
   const body = prefix ? `${prefix}\n\n${coreBody}` : coreBody;
 
   return makeButtonReply(
@@ -806,7 +806,7 @@ export function buildMainMenuNavMessage(
   return makeButtonReply(
     bodyText,
     [replyButton(INTERACTIVE_IDS.MAIN_MENU, LABELS.mainMenu(locale))],
-    { footer: "DTEAA ALUMNI MEET 2027" },
+    { footer: "DTEAA Grand Trio Festival & ALUMNI MEET 2027" },
   );
 }
 

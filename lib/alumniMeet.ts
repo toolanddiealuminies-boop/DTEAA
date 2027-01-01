@@ -1,5 +1,5 @@
 // lib/alumniMeet.ts
-// Single source of event data and registration rules for ALUMNI MEET 2027.
+// Single source of event data and registration rules for Grand Trio Festival & ALUMNI MEET 2027.
 import { useCallback, useEffect, useState } from 'react';
 import { supabase } from './supabaseClient';
 import {

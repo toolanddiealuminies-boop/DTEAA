@@ -322,10 +322,10 @@ const DECLINE_COMMANDS = new Set(["2", "no", "not me", "n", "இல்லை"]);
 const RESTART_COMMANDS = new Set(["2", "restart", "edit", "மாற்று", "மீண்டும்"]);
 const CANCEL_MENU_COMMANDS = new Set(["3", "cancel", "ரத்து"]);
 
-const DEFAULT_EVENT_TITLE = "ALUMNI MEET 2027";
+const DEFAULT_EVENT_TITLE = "Grand Trio Festival & ALUMNI MEET 2027";
 const DEFAULT_EVENT_DATE_EN = "17 January 2027 (Sunday)";
 const DEFAULT_EVENT_DATE_TA = "17 ஜனவரி 2027 (ஞாயிறு)";
-const DEFAULT_EVENT_LOCATION = "Sentha Mahal, Dindigul, Tamil Nadu";
+const DEFAULT_EVENT_LOCATION = "Institute of Tool Engineering, Dindigul";
 
 function toOutput(
   outbound: OutboundReply,
@@ -876,13 +876,13 @@ function formatEditConfirmBody(
 function manageVerifyAlumniPrompt(locale: Locale): string {
   if (locale === "ta") {
     return [
-      "உங்கள் ALUMNI MEET 2027 பதிவைப் பார்க்க, முன்னாள் மாணவர் சுயவிவரத்தைச் சரிபார்க்கவும்.",
+      "உங்கள் Grand Trio Festival & ALUMNI MEET 2027 பதிவைப் பார்க்க, முன்னாள் மாணவர் சுயவிவரத்தைச் சரிபார்க்கவும்.",
       "",
       "தயவுசெய்து உங்கள் தேர்ச்சி ஆண்டை (YYYY) உள்ளிடவும் (உதா: 2012).",
     ].join("\n");
   }
   return [
-    "To protect privacy, please verify your alumni profile before viewing or editing your ALUMNI MEET 2027 registration.",
+    "To protect privacy, please verify your alumni profile before viewing or editing your Grand Trio Festival & ALUMNI MEET 2027 registration.",
     "",
     "Please enter your Year of Passing (YYYY) (e.g., 2012).",
   ].join("\n");
@@ -891,12 +891,12 @@ function manageVerifyAlumniPrompt(locale: Locale): string {
 function cancelledWhatsappMessage(locale: Locale): string {
   if (locale === "ta") {
     return [
-      "இந்த WhatsApp எண்ணுக்கான முந்தைய ALUMNI MEET 2027 பதிவு ரத்து செய்யப்பட்டுள்ளது.",
+      "இந்த WhatsApp எண்ணுக்கான முந்தைய Grand Trio Festival & ALUMNI MEET 2027 பதிவு ரத்து செய்யப்பட்டுள்ளது.",
       "நீங்கள் மீண்டும் பதிவு செய்ய விரும்பினால் கீழே உள்ள பதிவு செய்க பொத்தானைத் தட்டவும்.",
     ].join("\n");
   }
   return [
-    "Your previous ALUMNI MEET 2027 WhatsApp registration was cancelled.",
+    "Your previous Grand Trio Festival & ALUMNI MEET 2027 WhatsApp registration was cancelled.",
     "No active registration is currently found for this number. Tap Register Now below if you would like to register again.",
   ].join("\n");
 }
@@ -988,12 +988,12 @@ function verificationUnavailableStatusMessage(locale: Locale): string {
   if (locale === "ta") {
     return [
       "உங்கள் முன்னாள் மாணவர் சுயவிவரத்தில் தேர்ச்சி ஆண்டு முழுமையாக இல்லாததால் WhatsApp வழியாகச் சரிபார்க்க முடியவில்லை.",
-      "உங்கள் ALUMNI MEET 2027 பதிவைப் பார்க்க அல்லது மாற்ற DTEAA இணையதளத்தில் உள்நுழையவும் அல்லது சங்க நிர்வாகியைத் தொடர்புகொள்ளவும்.",
+      "உங்கள் Grand Trio Festival & ALUMNI MEET 2027 பதிவைப் பார்க்க அல்லது மாற்ற DTEAA இணையதளத்தில் உள்நுழையவும் அல்லது சங்க நிர்வாகியைத் தொடர்புகொள்ளவும்.",
     ].join("\n");
   }
   return [
     "We could not verify your alumni profile via WhatsApp because your Year of Passing is missing or incomplete.",
-    "Please sign in to the DTEAA website to view or update your ALUMNI MEET 2027 registration, or contact DTEAA organizers for assistance.",
+    "Please sign in to the DTEAA website to view or update your Grand Trio Festival & ALUMNI MEET 2027 registration, or contact DTEAA organizers for assistance.",
   ].join("\n");
 }
 
@@ -1167,8 +1167,8 @@ async function startRegistrationManagement(
   }
 
   const msg = locale === "ta"
-    ? "இந்த WhatsApp எண்ணில் ALUMNI MEET 2027 பதிவு எதுவும் இல்லை."
-    : "No ALUMNI MEET 2027 registration was found for this number.";
+    ? "இந்த WhatsApp எண்ணில் Grand Trio Festival & ALUMNI MEET 2027 பதிவு எதுவும் இல்லை."
+    : "No Grand Trio Festival & ALUMNI MEET 2027 registration was found for this number.";
   return toOutput(
     buildNotRegisteredStatusMessage(locale, msg),
     clearFlowChanges("main_menu"),
@@ -1381,8 +1381,8 @@ function existingRegistrationMessage(
   eventTitle: string,
 ): string {
   const header = locale === "ta"
-    ? "இந்த WhatsApp எண்ணில் / சுயவிவரத்தில் ஏற்கனவே ALUMNI MEET 2027-க்கு பதிவு செய்யப்பட்டுள்ளது."
-    : "You are already registered for ALUMNI MEET 2027.";
+    ? "இந்த WhatsApp எண்ணில் / சுயவிவரத்தில் ஏற்கனவே Grand Trio Festival & ALUMNI MEET 2027-க்கு பதிவு செய்யப்பட்டுள்ளது."
+    : "You are already registered for Grand Trio Festival & ALUMNI MEET 2027.";
 
   if (
     reg.fullName &&
@@ -1428,12 +1428,12 @@ function existingRegistrationMessage(
 function matchedAlumniAlreadyRegisteredMessage(locale: Locale): string {
   if (locale === "ta") {
     return [
-      "இந்த முன்னாள் மாணவர் சுயவிவரம் ஏற்கனவே வேறொரு WhatsApp எண் மூலம் ALUMNI MEET 2027-க்கு பதிவு செய்யப்பட்டுள்ளது.",
+      "இந்த முன்னாள் மாணவர் சுயவிவரம் ஏற்கனவே வேறொரு WhatsApp எண் மூலம் Grand Trio Festival & ALUMNI MEET 2027-க்கு பதிவு செய்யப்பட்டுள்ளது.",
       "மாற்றங்கள் அல்லது உதவி தேவைப்பட்டால் DTEAA நிர்வாகியைத் தொடர்புகொள்ளவும்.",
     ].join("\n");
   }
   return [
-    "This alumni profile is already registered for ALUMNI MEET 2027 via WhatsApp.",
+    "This alumni profile is already registered for Grand Trio Festival & ALUMNI MEET 2027 via WhatsApp.",
     "For privacy, registration details linked to another phone number are not shown here. Please contact DTEAA organizers if you need help.",
   ].join("\n");
 }
@@ -1441,12 +1441,12 @@ function matchedAlumniAlreadyRegisteredMessage(locale: Locale): string {
 function webAlreadyRegisteredMessage(locale: Locale): string {
   if (locale === "ta") {
     return [
-      "நீங்கள் ஏற்கனவே DTEAA இணையதளம் மூலம் ALUMNI MEET 2027-க்கு பதிவு செய்துள்ளீர்கள்.",
+      "நீங்கள் ஏற்கனவே DTEAA இணையதளம் மூலம் Grand Trio Festival & ALUMNI MEET 2027-க்கு பதிவு செய்துள்ளீர்கள்.",
       "உங்கள் பதிவைப் பார்க்க அல்லது மாற்ற கீழே உள்ள 'எனது பதிவு' பொத்தானைத் தட்டவும் அல்லது DTEAA இணையதளத்தில் உள்நுழையவும்.",
     ].join("\n");
   }
   return [
-    "You are already registered for ALUMNI MEET 2027 through the DTEAA website.",
+    "You are already registered for Grand Trio Festival & ALUMNI MEET 2027 through the DTEAA website.",
     "Tap View My Registration below to view or update your registration, or sign in to the DTEAA website.",
   ].join("\n");
 }
@@ -1455,12 +1455,12 @@ function eventClosedMessage(locale: Locale, deadline: string | null): string {
   const formattedDeadline = formatDeadlineForLocale(deadline, locale);
   if (locale === "ta") {
     return formattedDeadline
-      ? `மன்னிக்கவும், ALUMNI MEET 2027 பதிவு ${formattedDeadline} அன்று முடிவடைந்தது.`
-      : "மன்னிக்கவும், ALUMNI MEET 2027 பதிவு தற்போது திறந்திருக்கவில்லை.";
+      ? `மன்னிக்கவும், Grand Trio Festival & ALUMNI MEET 2027 பதிவு ${formattedDeadline} அன்று முடிவடைந்தது.`
+      : "மன்னிக்கவும், Grand Trio Festival & ALUMNI MEET 2027 பதிவு தற்போது திறந்திருக்கவில்லை.";
   }
   return formattedDeadline
-    ? `Sorry, ALUMNI MEET 2027 registration closed on ${formattedDeadline}.`
-    : "Sorry, registration for ALUMNI MEET 2027 is not open right now.";
+    ? `Sorry, Grand Trio Festival & ALUMNI MEET 2027 registration closed on ${formattedDeadline}.`
+    : "Sorry, registration for Grand Trio Festival & ALUMNI MEET 2027 is not open right now.";
 }
 
 function verifyAlumniPrompt(locale: Locale): string {
@@ -1553,13 +1553,13 @@ function summaryPrompt(
 
   if (locale === "ta") {
     return [
-      "உங்கள் ALUMNI MEET 2027 பதிவு சுருக்கம்:",
+      "உங்கள் Grand Trio Festival & ALUMNI MEET 2027 பதிவு சுருக்கம்:",
       "",
       ...lines,
     ].join("\n");
   }
   return [
-    "Please review your ALUMNI MEET 2027 registration summary:",
+    "Please review your Grand Trio Festival & ALUMNI MEET 2027 registration summary:",
     "",
     ...lines,
   ].join("\n");
@@ -1616,8 +1616,8 @@ async function startAlumniMeetRegistration(
       department: DEFAULT_WHATSAPP_DEPARTMENT,
     };
     const intro = locale === "ta"
-      ? "ALUMNI MEET 2027 பதிவுக்கு வரவேற்கிறோம்! உங்கள் விவரங்களைத் தனியாக உள்ளிட்டு நிகழ்வுக்குப் பதிவு செய்யலாம்."
-      : "Welcome to ALUMNI MEET 2027 registration! Please enter your details manually to register.";
+      ? "Grand Trio Festival & ALUMNI MEET 2027 பதிவுக்கு வரவேற்கிறோம்! உங்கள் விவரங்களைத் தனியாக உள்ளிட்டு நிகழ்வுக்குப் பதிவு செய்யலாம்."
+      : "Welcome to Grand Trio Festival & ALUMNI MEET 2027 registration! Please enter your details manually to register.";
     return toOutput(
       buildTextInputFlowMessage(locale, askNamePrompt(locale, intro)),
       setFlowChanges("am27_collect_name", draft),
@@ -1667,8 +1667,8 @@ async function startAlumniMeetRegistration(
   };
 
   const intro = locale === "ta"
-    ? "ALUMNI MEET 2027 பதிவுக்கு வரவேற்கிறோம்! முன்னாள் மாணவர் உறுப்பினர் பதிவு கட்டாயமில்லை."
-    : "Welcome to ALUMNI MEET 2027 registration! Alumni membership is not required to register.";
+    ? "Grand Trio Festival & ALUMNI MEET 2027 பதிவுக்கு வரவேற்கிறோம்! முன்னாள் மாணவர் உறுப்பினர் பதிவு கட்டாயமில்லை."
+    : "Welcome to Grand Trio Festival & ALUMNI MEET 2027 registration! Alumni membership is not required to register.";
 
   return toOutput(
     buildTextInputFlowMessage(locale, askNamePrompt(locale, intro)),
@@ -1880,7 +1880,7 @@ export async function processWhatsAppMessage(
     );
   }
 
-  // Check active ALUMNI MEET 2027 flow.
+  // Check active Grand Trio Festival & ALUMNI MEET 2027 flow.
   if (claim.currentFlow === ALUMNI_MEET_2027_FLOW) {
     if (
       isNavId(INTERACTIVE_IDS.CANCEL_REGISTRATION) ||
@@ -1922,7 +1922,7 @@ export async function processWhatsAppMessage(
           next.department = DEFAULT_WHATSAPP_DEPARTMENT;
           const intro = locale === "ta"
             ? "சரி, உங்கள் விவரங்களைத் தனியாக உள்ளிட்டு நிகழ்வுக்குப் பதிவு செய்யலாம்."
-            : "No problem! Let's register you manually for ALUMNI MEET 2027.";
+            : "No problem! Let's register you manually for Grand Trio Festival & ALUMNI MEET 2027.";
           return toOutput(
             buildTextInputFlowMessage(locale, askNamePrompt(locale, intro)),
             setFlowChanges("am27_collect_name", next),
@@ -2335,7 +2335,7 @@ export async function processWhatsAppMessage(
             });
             const body = locale === "ta"
               ? [
-                "🎉 உங்கள் ALUMNI MEET 2027 பதிவு உறுதிசெய்யப்பட்டது!",
+                "🎉 உங்கள் Grand Trio Festival & ALUMNI MEET 2027 பதிவு உறுதிசெய்யப்பட்டது!",
                 "",
                 ...summaryLines,
                 "",
@@ -2345,7 +2345,7 @@ export async function processWhatsAppMessage(
                 "உங்களை நிகழ்வில் சந்திப்போம்!",
               ].join("\n")
               : [
-                "🎉 Your ALUMNI MEET 2027 registration is confirmed!",
+                "🎉 Your Grand Trio Festival & ALUMNI MEET 2027 registration is confirmed!",
                 "",
                 ...summaryLines,
                 "",
@@ -2433,7 +2433,7 @@ export async function processWhatsAppMessage(
     }
   }
 
-  // Check active ALUMNI MEET 2027 management / edit flow.
+  // Check active Grand Trio Festival & ALUMNI MEET 2027 management / edit flow.
   if (claim.currentFlow === ALUMNI_MEET_2027_MANAGE_FLOW) {
     if (claim.flowUpdatedAt) {
       const updatedMs = Date.parse(claim.flowUpdatedAt);
@@ -2551,8 +2551,8 @@ export async function processWhatsAppMessage(
           }
 
           const notFoundMsg = locale === "ta"
-            ? "இந்த WhatsApp எண்ணில் ALUMNI MEET 2027 பதிவு எதுவும் இல்லை."
-            : "No ALUMNI MEET 2027 registration was found for this number.";
+            ? "இந்த WhatsApp எண்ணில் Grand Trio Festival & ALUMNI MEET 2027 பதிவு எதுவும் இல்லை."
+            : "No Grand Trio Festival & ALUMNI MEET 2027 registration was found for this number.";
           return toOutput(
             buildNotRegisteredStatusMessage(locale, notFoundMsg),
             {
@@ -3034,8 +3034,8 @@ export async function processWhatsAppMessage(
             };
 
             const header = locale === "ta"
-              ? "✅ உங்கள் ALUMNI MEET 2027 பதிவு மாற்றங்கள் சேமிக்கப்பட்டன!"
-              : "✅ Your ALUMNI MEET 2027 registration has been updated!";
+              ? "✅ உங்கள் Grand Trio Festival & ALUMNI MEET 2027 பதிவு மாற்றங்கள் சேமிக்கப்பட்டன!"
+              : "✅ Your Grand Trio Festival & ALUMNI MEET 2027 registration has been updated!";
             return toOutput(
               buildMainMenuNavMessage(
                 locale,

@@ -234,9 +234,9 @@ class InMemoryWhatsAppStore implements WhatsAppStore {
   eventStatus: WhatsAppEventStatus = {
     eventFound: true,
     slug: "alumni-meet-2027",
-    title: "ALUMNI MEET 2027",
+    title: "Grand Trio Festival & ALUMNI MEET 2027",
     eventDate: "2027-01-17",
-    location: "Sentha Mahal, Dindigul, Tamil Nadu",
+    location: "Institute of Tool Engineering, Dindigul",
     isActive: true,
     registrationDeadline: "2027-01-16T12:30:00.000Z",
     isOpen: true,
@@ -2032,9 +2032,9 @@ Deno.test("createSupabaseWhatsAppStore adapter maps new Phase 2 RPCs and masks e
           data: [{
             event_found: true,
             slug: "alumni-meet-2027",
-            title: "ALUMNI MEET 2027",
+            title: "Grand Trio Festival & ALUMNI MEET 2027",
             event_date: "2027-01-17",
-            location: "Sentha Mahal",
+            location: "Institute of Tool Engineering, Dindigul",
             is_active: true,
             registration_deadline: "2027-01-16T12:30:00Z",
             is_open: true,
@@ -3444,7 +3444,7 @@ Deno.test("webhook e2e: blank pass_out_year and cancelled WA + existing website 
   });
   assert(
     byReply.body.includes("Year of Passing is missing or incomplete") &&
-      !byReply.body.includes("No ALUMNI MEET 2027 registration was found") &&
+      !byReply.body.includes("No Grand Trio Festival & ALUMNI MEET 2027 registration was found") &&
       !byReply.body.includes("Hidden Blank Year"),
     "Blank pass_out_year must return verification_unavailable without PII leak",
   );

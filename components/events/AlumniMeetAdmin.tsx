@@ -106,7 +106,7 @@ const EventSettings: React.FC<{ event: AlumniEvent; onSaved: (event: AlumniEvent
   );
 };
 
-/** ALUMNI MEET 2027 tab of the admin dashboard. Access is enforced by RLS. */
+/** Grand Trio Festival & ALUMNI MEET 2027 tab of the admin dashboard. Access is enforced by RLS. */
 const AlumniMeetAdmin: React.FC<AlumniMeetAdminProps> = ({ users }) => {
   const [event, setEvent] = useState<AlumniEvent | null>(null);
   const [registrations, setRegistrations] = useState<AlumniEventRegistration[]>([]);
@@ -211,7 +211,7 @@ const AlumniMeetAdmin: React.FC<AlumniMeetAdminProps> = ({ users }) => {
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = 'Alumni_Meet_2027_Registrations.csv';
+    link.download = 'Grand_Trio_Festival_Alumni_Meet_2027_Registrations.csv';
     link.click();
     URL.revokeObjectURL(url);
   };
@@ -225,7 +225,7 @@ const AlumniMeetAdmin: React.FC<AlumniMeetAdminProps> = ({ users }) => {
       </div>
     );
   }
-  if (!event) return <p className="py-8">The ALUMNI MEET 2027 event record was not found or is inactive.</p>;
+  if (!event) return <p className="py-8">The Grand Trio Festival & ALUMNI MEET 2027 event record was not found or is inactive.</p>;
 
   const { web, whatsapp, combined, duplicateOverlapCount, whatsappWithOverlap } = combinedStats;
 

@@ -330,8 +330,8 @@ const PrivacyPolicyPage: React.FC<PrivacyPolicyPageProps> = ({
                 <strong className="text-light-text-primary">Pending Registrations:</strong> Newly submitted registrations
                 await review by authorized DTEAA administrators. Pending members do not yet have access to the full
                 member dashboard, digital membership ID card, or alumni directory, and are not shown to other alumni in
-                the verified directory. Pending members may still respond to open event registrations (such as ALUMNI
-                MEET 2027) unless their membership is rejected.
+                the verified directory. Pending members may still respond to open event registrations (such as Grand Trio Festival &
+                ALUMNI MEET 2027) unless their membership is rejected.
               </li>
               <li>
                 <strong className="text-light-text-primary">Verified (Approved) Registrations:</strong> Once an
@@ -356,7 +356,7 @@ const PrivacyPolicyPage: React.FC<PrivacyPolicyPageProps> = ({
               5. Event Registration
             </h2>
             <p>
-              When you register for an association event (such as ALUMNI MEET 2027), we collect your attendance choice,
+              When you register for an association event (such as Grand Trio Festival & ALUMNI MEET 2027), we collect your attendance choice,
               whether you are attending with family, the <strong className="text-light-text-primary">number</strong> of
               accompanying family members, total participant count, and T-shirt size (for attending alumni). For certain
               events, meal preferences, payment receipts, amount paid, or e-voucher details may also be recorded. We do

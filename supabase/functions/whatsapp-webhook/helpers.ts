@@ -131,11 +131,11 @@ export function mainMenu(locale: Locale): string {
     return [
       "வணக்கம்! DTEAA WhatsApp உதவியாளருக்கு வரவேற்கிறோம்.",
       "",
-      "🎉 ALUMNI MEET 2027",
+      "🎉 Grand Trio Festival & ALUMNI MEET 2027",
       "📅 17 ஜனவரி 2027 (ஞாயிறு)",
-      "📍 Sentha Mahal, Dindigul, Tamil Nadu",
+      "📍 Institute of Tool Engineering, Dindigul",
       "",
-      "1. ALUMNI MEET 2027-க்கு பதிவு செய்ய",
+      "1. Grand Trio Festival & ALUMNI MEET 2027-க்கு பதிவு செய்ய",
       "2. எனது பதிவை பார்க்க",
       "3. மொழியை மாற்ற (English / தமிழ்)",
       "",
@@ -146,11 +146,11 @@ export function mainMenu(locale: Locale): string {
   return [
     "Vanakkam! Welcome to the DTEAA WhatsApp assistant.",
     "",
-    "🎉 ALUMNI MEET 2027",
+    "🎉 Grand Trio Festival & ALUMNI MEET 2027",
     "📅 17 January 2027 (Sunday)",
-    "📍 Sentha Mahal, Dindigul, Tamil Nadu",
+    "📍 Institute of Tool Engineering, Dindigul",
     "",
-    "1. Register for ALUMNI MEET 2027",
+    "1. Register for Grand Trio Festival & ALUMNI MEET 2027",
     "2. View my registration",
     "3. Change language (English / தமிழ்)",
     "",
@@ -162,7 +162,7 @@ export function phaseOneOptionReply(locale: Locale, option: string): string {
   if (locale === "ta") {
     const messages: Record<string, string> = {
       "1": "முன்னாள் மாணவர் பதிவு வசதி அடுத்த கட்டத்தில் செயல்படுத்தப்படும். தற்போது MENU என அனுப்பி முதன்மை மெனுவுக்குத் திரும்பலாம்.",
-      "2": "ALUMNI MEET 2027 பதிவு வசதி அடுத்த கட்டத்தில் செயல்படுத்தப்படும். தற்போது MENU என அனுப்பி முதன்மை மெனுவுக்குத் திரும்பலாம்.",
+      "2": "Grand Trio Festival & ALUMNI MEET 2027 பதிவு வசதி அடுத்த கட்டத்தில் செயல்படுத்தப்படும். தற்போது MENU என அனுப்பி முதன்மை மெனுவுக்குத் திரும்பலாம்.",
       "3": "விவரங்களைப் புதுப்பிக்கும் வசதி அடுத்த கட்டத்தில் செயல்படுத்தப்படும். தற்போது MENU என அனுப்பி முதன்மை மெனுவுக்குத் திரும்பலாம்.",
       "4": "தன்னார்வலர் உதவி வசதி அடுத்த கட்டத்தில் செயல்படுத்தப்படும். தயவுசெய்து DTEAA இணையதளத்தின் மூலம் சங்கத்தைத் தொடர்புகொள்ளவும்.",
       "5": "பொதுவான கேள்விகளுக்கான உதவி அடுத்த கட்டத்தில் சேர்க்கப்படும். தற்போது MENU என அனுப்பவும்.",
@@ -172,7 +172,7 @@ export function phaseOneOptionReply(locale: Locale, option: string): string {
 
   const messages: Record<string, string> = {
     "1": "Alumni registration will be enabled in the next phase. Reply MENU to return to the main menu.",
-    "2": "ALUMNI MEET 2027 registration will be enabled in the next phase. Reply MENU to return to the main menu.",
+    "2": "Grand Trio Festival & ALUMNI MEET 2027 registration will be enabled in the next phase. Reply MENU to return to the main menu.",
     "3": "Profile updates will be enabled in the next phase. Reply MENU to return to the main menu.",
     "4": "Volunteer handoff will be enabled in the next phase. For now, please contact the association through the DTEAA website.",
     "5": "The FAQ assistant will be enabled in a later phase. Reply MENU to return to the main menu.",
